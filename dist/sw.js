@@ -1,4 +1,4 @@
-const version = "sky-338c15thirirg";
+const version = "sky-64dqci8n3ano";
 const shellAssets = ["./", "./index.html", "./manifest.webmanifest", "./icon.svg"];
 const spaPaths = new Set(["/", "/index.html", "/dashboard", "/login", "/oauth/callback"]);
 

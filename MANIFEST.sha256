@@ -19,9 +19,9 @@ eb7ac76989a0341e217f15e0da8144fc9249e5b34ccd5b343c85f88711a7eb21  ./deploy/Caddy
 d4c3d13e6f91d2ec4b0f50245067d11ada2fd8867a3e6fc300a9ccfcca788ab8  ./deploy/skysolve-renew.timer
 aa10a6554f23dfea84db9e573b9c6c03813c00681f8a6b9e097ddeaa9015e86f  ./deploy/skysolve.service
 2e63114747ee8240adaaefcccdbcf3df80aba0e59c0516206ba4db250b5d8591  ./dist/icon.svg
-064e129fba8868d382cdaaebc3096f6643a4573c9592253f76bae31a70b5c80f  ./dist/index.html
+bd95037d8c16c786989a908ef844fcb1b7bcff71b2e8465b12ee788753d30be3  ./dist/index.html
 5e56028fe3e6b6d0a9106b3194a1b46f2710e99a26dc02d9aede0fbe8c4f6eb8  ./dist/manifest.webmanifest
-a6c5d24e63c83900c76d7634c7299c396a21d88c70caa3d72f00345831a72265  ./dist/sw.js
+98e02f7b4b92e2aee7d796df52c9067a990ef6734778b3412a1a83f3b6e1eef8  ./dist/sw.js
 14763dd305493abcbe2cb87dcab42f1da65e8dbbf43475a26d8f142ee6649b1e  ./docs/assets/logo.png
 7385f981c3bf9b78e1d79da22d18b8ed8cfab9c0a13f7b43930f60f7b2789fab  ./ios/SkySolve.xcodeproj/project.pbxproj
 be1534a473a42e729eea0c087535190235e2f569c0d11dc351e40bc79dfee80a  ./ios/SkySolve/Bridge/OidcAuthManager.swift
@@ -33,7 +33,7 @@ d350eeea4507d45e30a9f2e74966781d43ed0cc5c75ece7afe27614e077ba161  ./ios/SkySolve
 3725fefca1cc2f15dcff52b03b7db47884c8141e5be1d4e559367b76117f8c48  ./ios/SkySolve/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json
 0fd49ba3c3585c709678e0046a821c3c60685ec7063720d30d3a3448be3a208b  ./ios/SkySolve/Resources/Assets.xcassets/Contents.json
 4a506416993f607870e8d9e43d99f5c54d4a93a8361620677ff64f375d4d2303  ./ios/SkySolve/Resources/appsynergy-root-ca.cer
-064e129fba8868d382cdaaebc3096f6643a4573c9592253f76bae31a70b5c80f  ./ios/SkySolve/Resources/index.html
+bd95037d8c16c786989a908ef844fcb1b7bcff71b2e8465b12ee788753d30be3  ./ios/SkySolve/Resources/index.html
 45205e41b85d578e1846ab644a259d3ea57996a7029115c47f72b4a2a31b5e66  ./ios/SkySolve/Sensors/MotionSensorHub.swift
 fc34804bbd3c7f700f4adc225a45147e79ca61815236e237c8039ea822ab42d5  ./ios/SkySolve/Sensors/OpticsCaptureEngine.swift
 3f1ed5ea562cd99f060181da84317692890e2388ce8639a44092fb0ba77fefce  ./ios/SkySolve/Sensors/TrainingGroundTruth.swift
@@ -110,8 +110,8 @@ a356121b0e8f7d4a5ae74dd98906bdb0a4e281545da4712399b4d55d0ad6c7c1  ./tests/truth.
 564c90935a852b173693dc89482f9c0ca6a8fb04838866f883befd55c5331df1  ./tsconfig.json
 507a54590e128d376ed6562ffee5b96a0ecc8759060a360ac900339f7daa5f10  ./web/engine.ts
 2e63114747ee8240adaaefcccdbcf3df80aba0e59c0516206ba4db250b5d8591  ./web/icon.svg
-5d71ffa03570c96723aea911de9e8f6bc5009dbff84a2ffa4b0c029cab085683  ./web/index.html
-ef4962fffb6680c41d049dac57be985d469f17c53d365f81ec6d8991c9795b75  ./web/main.ts
+67671fb47bc278f5a8c7ce65629d01513d139a1de308111cc1fcc89e339a50d9  ./web/index.html
+b87c28f576d125489c2728c36cd57a45abbc12648b5fad4d20b3535fcc8f9a71  ./web/main.ts
 5e56028fe3e6b6d0a9106b3194a1b46f2710e99a26dc02d9aede0fbe8c4f6eb8  ./web/manifest.webmanifest
 2e9eecfc7ad1765cef3ff167fac5f5ca80716af6d044f3a269e29adbdb722b8e  ./web/map.ts
 0a0d4ee29dab723c868faf587a6dae397525d6f5038018ed224b2fe6a4016ee5  ./web/science.ts

@@ -855,8 +855,8 @@ async function init() {
       }
     });
     navigator.serviceWorker
-      .register("./sw.js")
-      .catch(() => say("msg", "Offline installation unavailable on this origin."));
+      .register("/sw.js", { scope: "/" })
+      .catch(() => {});
   }
   await initScienceObservatory(Boolean(native));
 }
