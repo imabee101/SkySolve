@@ -1,0 +1,13 @@
+pnt.example.com {
+	encode zstd gzip
+
+	request_body {
+		max_size 128MB
+	}
+
+	reverse_proxy unix//run/skysolve/skysolve.sock {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}

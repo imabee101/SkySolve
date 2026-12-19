@@ -1,353 +1,363 @@
-# SkySolve
+<p align="center">
+  <img src="docs/assets/logo.png" alt="SkySolve Emblem" width="184" height="184">
+</p>
 
-**Zero-Trust, All-Weather Raw-Sensor Positioning, Navigation & Timing (PNT) in Rust, CUDA PTX, WebAssembly, and Native iOS**
+<h1 align="center">SkySolve</h1>
 
-[![Language: Rust 2021](https://img.shields.io/badge/Rust-2021_Edition-dea584?logo=rust)](Cargo.toml)
-[![GPU Trainer: CUDA PTX sm_89](https://img.shields.io/badge/CUDA_PTX-RTX_4090_(sm__89)-76b900?logo=nvidia)](cuda/pnt_kernels.cu)
-[![Target: WebAssembly](https://img.shields.io/badge/WASM-Offline_Zero--Network-654ff0?logo=webassembly)](src/bridge.rs)
-[![Client: Native iOS 17+](https://img.shields.io/badge/iOS_17%2B-14--Bit_Bayer_RAW_%2B_LiDAR-000000?logo=apple)](ios/SkySolve.xcodeproj)
-[![Output: NMEA-0183](https://img.shields.io/badge/PNT-NMEA--0183_(%24GPGGA_%24GPRMC_%24GPZDA_%24GPGST)-0b6bcb)](src/nmea.rs)
-[![Auth: OIDC 1.0 + PKCE](https://img.shields.io/badge/Auth-OIDC_1.0_%2B_OAuth_2.1_PKCE-1f883d)](oidc.ts)
+<p align="center">
+  <strong>Zero-Trust, All-Weather Raw-Sensor Positioning, Navigation &amp; Timing (PNT)</strong><br>
+  <em>Pure-Rust Astrometry &amp; Geophysics · CUDA PTX Micro-Nets · Offline WebAssembly · Native iOS 17+ 14-Bit Bayer RAW &amp; LiDAR</em>
+</p>
 
-SkySolve is an offline, zero-trust GPS replacement for **Positioning, Navigation, and Timing (PNT)**. Rather than trusting RF satellite signals—which arrive at roughly $-130\text{ dBm}$ and are readily jammed, spoofed, or obstructed—SkySolve recovers independent **UTC time**, **WGS-84 latitude/longitude/altitude**, **calibrated $1\sigma$ metric covariance**, and **NMEA-0183 sentences** directly from raw optical, inertial, geomagnetic, and barometric physics.
+<p align="center">
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-2021_Edition_(Zero_ML_Crates)-dea584?logo=rust" alt="Rust 2021"></a>
+  <a href="cuda/pnt_kernels.cu"><img src="https://img.shields.io/badge/CUDA_PTX-sm__89_(RTX_4090)-76b900?logo=nvidia" alt="CUDA PTX"></a>
+  <a href="src/bridge.rs"><img src="https://img.shields.io/badge/WASM-Offline_Zero--Network-654ff0?logo=webassembly" alt="WebAssembly"></a>
+  <a href="ios/SkySolve.xcodeproj"><img src="https://img.shields.io/badge/iOS_17%2B-14--Bit_Bayer_RAW_%2B_LiDAR-000000?logo=apple" alt="iOS 17+"></a>
+  <a href="src/nmea.rs"><img src="https://img.shields.io/badge/Output-NMEA--0183_(GGA_%C2%B7_RMC_%C2%B7_ZDA_%C2%B7_GST)-0b6bcb" alt="NMEA-0183"></a>
+  <a href="oidc.ts"><img src="https://img.shields.io/badge/Auth-OIDC_1.0_%2B_OAuth_2.1_PKCE-1f883d" alt="OIDC 1.0 + PKCE"></a>
+</p>
 
-Standard consumer camera pipelines destroy faint atmospheric and astronomical observables through 8-bit quantization, aggressive chroma denoising, local tone-mapping, and nonlinear gamma curves. SkySolve bypasses display-referred rendering by operating on **10–16 bit un-demosaiced linear Bayer CMOS bursts** (and uncompressed `.DNG` frames) fused with **100 Hz 6-axis MEMS IMU traces**, **calibrated 3-axis magnetometry**, and **barometric static pressure**, recovering celestial PsFs through haze, phase-invariant lunar limb geometry from thin crescents to full Moons, and anisotropic Mie/Rayleigh solar polarization-proxy dipoles even beneath thick overcast cloud decks.
+<p align="center">
+  <a href="#system-architecture">Architecture</a> ·
+  <a href="#all-weather-operating-regimes">All-Weather Regimes</a> ·
+  <a href="#empirical-benchmarks--ab-ablation">Benchmarks</a> ·
+  <a href="#physical--mathematical-foundations">Physics &amp; Math</a> ·
+  <a href="#build--cli-reference">Build &amp; CLI</a> ·
+  <a href="#native-ios-17-hardware-client">Native iOS App</a> ·
+  <a href="#production-https--oidc-deployment">Production HTTPS &amp; OIDC</a>
+</p>
 
 ---
 
-## Architecture Overview
+**SkySolve** is an autonomous, zero-trust GPS replacement for **Positioning, Navigation, and Timing (PNT)**. Satellite GNSS signals reach Earth's surface at roughly $-130\text{ dBm}$—fainter than thermal noise—making them trivial to jam, spoof, or block indoors and in urban or terrain canyons. SkySolve eliminates RF dependency altogether by solving **independent UTC time**, **WGS-84 latitude, longitude, and altitude**, **calibrated $1\sigma$ metric covariance**, and standard **NMEA-0183 telemetry** directly from passive optical, inertial, geomagnetic, and barometric sensor physics.
 
-SkySolve uses a **Physics-Gated Hybrid** architecture: three tiny quantized (`i16`) perception micro-networks (`data/perception.bin`, **`20,528 bytes` total**, `< 0.4 ms` CPU/WASM execution, trained in pure Rust + CUDA PTX via `libcuda.so.1` Driver API FFI with **zero external ML crates**) handle noisy raw-sensor artifact rejection and non-Gaussian priors, while **100% of coordinate, attitude, and clock solutions are computed by exact `f64` orbital mechanics, spherical harmonics, Wahba SVD, and a 15-state Error-State Extended Kalman Filter (ES-EKF)** enforcing $3\sigma$ physical consistency gates.
+Consumer display-referred camera pipelines destroy faint astronomical and atmospheric radiometry through 8-bit clipping, aggressive spatial chroma denoising, local tone-mapping, and nonlinear sRGB gamma curves. SkySolve operates directly on **10–16 bit un-demosaiced linear Bayer CMOS photon counts** (and uncompressed `.DNG` exposures) fused with **100 Hz 6-axis MEMS IMU specific-force and angular-rate traces**, **calibrated 3-axis vector magnetometry**, and **barometric static pressure**—extracting sub-pixel star/planet PSFs through haze, phase-invariant lunar limb arcs from thin crescents to full Moons, and circumsolar Mie/Rayleigh radiance dipoles through thick overcast cloud decks.
+
+---
+
+## System Architecture
+
+SkySolve enforces a **Physics-Gated Hybrid** design. Three compact `i16`-quantized perception micro-networks (`data/perception.bin`, **`20,528 bytes` total**, `< 0.4 ms` CPU/WASM latency, trained via custom CUDA PTX kernels over `libcuda.so.1` Driver API FFI with **zero external ML dependencies**) reject raw-sensor artifacts and estimate non-Gaussian sky/gait priors, while **100% of navigation and clock states are solved by exact `f64` orbital mechanics, spherical harmonics, Wahba SVD, and a 15-state Error-State Extended Kalman Filter (ES-EKF)** guarded by $3\sigma$ physical consistency checks.
 
 ```mermaid
 flowchart TD
-    subgraph Sensors["Raw Hardware Observables (Zero RF / Zero Network)"]
-        RAW["10-16 Bit Bayer CMOS Burst and DNG (0.5x · 1x · 3x)"]
-        IMU["100 Hz 6-Axis MEMS IMU (Specific Force + Angular Rate)"]
-        MAG["Calibrated 3-Axis Magnetometer + Barometric Pressure"]
-        LIDAR["Live 640px Video and ARKit LiDAR (VIO + RGB-D Survey)"]
+    subgraph Hardware["Passive Physical Observables (Zero RF · Zero Network)"]
+        RAW["10-16 Bit Linear Bayer CMOS Burst & DNG (13mm · 24mm · 77mm)"]
+        IMU["100 Hz 6-Axis MEMS IMU (Specific Force + Angular Velocity)"]
+        MAG["Calibrated 3-Axis Magnetometer + Barometric Static Pressure"]
+        DEPTH["640px Video Stream & ARKit LiDAR (Monocular VIO + RGB-D Atlas)"]
     end
 
-    subgraph Radiometry["Linear Radiometric Front-End (src/raw.rs)"]
-        STACK["Gyro-Warped SO(3) Shift-and-Add Stacker (Hot-Pixel Clipping)"]
+    subgraph FrontEnd["Linear Radiometric Front-End (src/raw.rs)"]
+        STACK["Gyro-Warped SO(3) Shift-and-Add Stacker (Temporal Hot-Pixel Rejection)"]
         LIMB["Phase-Invariant Lunar Limb Solver (Outward-Normal Hough + Huber Circle)"]
     end
 
-    subgraph MicroNets["Quantized i16 Perception Micro-Nets (20.5 KB · 3-Sigma Gated)"]
-        STARNET["StarPatchNet (2.3K params · Low-SNR PSF Filter + Sub-px Offset)"]
-        SKYNET["SkyDomeNet (4.7K params · Cloud/Glare Mask + Overcast Sun Prior)"]
-        IMUNET["ImuMotionNet (2.9K params · Motion Regime + Inertial Speed Prior)"]
+    subgraph Perception["Quantized i16 Perception Micro-Nets (20.5 KB · 3-Sigma Gated)"]
+        STAR["StarPatchNet (2,275 params · Low-SNR PSF Discriminator + Sub-px Offset)"]
+        DOME["SkyDomeNet (4,733 params · Cloud/Glare/Building Mask + Solar Prior)"]
+        GAIT["ImuMotionNet (2,933 params · Motion Regime + Inertial Speed Prior)"]
     end
 
-    subgraph Physics["Exact f64 Astrometric and Geophysical Inversion"]
-        EPH["DE421 Quintic Lagrange Moon · VSOP87 Sun · Standish Planets · HYG 2,536 Stars"]
+    subgraph Inversion["Exact f64 Astrometric & Geophysical Solvers"]
+        EPH["DE421 Quintic Lagrange Moon · VSOP87 Sun · Standish Planets · 2,536 HYG Stars"]
         GEO["NOAA/BGS WMM-2025 (n=1..12) + Pressure/Temp Saemundsson Refraction"]
-        SOLVE["Unified All-Weather Sight Solver (src/sky.rs · Wahba SVD + Covariance)"]
+        SIGHT["Unified All-Weather Sight Solver (src/sky.rs · Wahba SVD + Cramer-Rao Cov)"]
     end
 
-    subgraph StateEst["Continuous Zero-Trust State Estimation (src/nav.rs · src/vision.rs)"]
-        CLK["2-State Kalman DisciplinedClock (Offset + Crystal Skew ppm · 3.2-Sigma Gate)"]
-        EKF["15-State Error-State EKF (WGS-84 Pos · Vel · Attitude · Accel/Gyro Biases)"]
-        VIO["Gyro-Derotated FAST+FERN VIO and Registered 3D Scene Atlas"]
+    subgraph Filter["Continuous Zero-Trust State Estimation (src/nav.rs · src/vision.rs)"]
+        CLOCK["2-State Kalman DisciplinedClock (Offset + Crystal Drift ppm · 3.2-Sigma Gate)"]
+        ESEKF["15-State Error-State EKF (WGS-84 Pos · ENU Vel · Attitude · Accel/Gyro Bias)"]
+        VIO["Gyro-Derotated FAST+FERN VIO & P3P RANSAC 3D Scene Relocalizer"]
     end
 
-    OUT["WGS-84 PNT Solution + 1-Sigma Covariance + NMEA-0183 (GGA · RMC · ZDA · GST)"]
+    NMEA["WGS-84 PNT Solution + 1-Sigma Metric Covariance + NMEA-0183 ($GPGGA · $GPRMC · $GPZDA · $GPGST)"]
 
     RAW --> STACK
     IMU --> STACK
-    STACK --> LIMB
-    STACK --> STARNET
-    STACK --> SKYNET
-    IMU --> IMUNET
-    LIMB --> SOLVE
-    STARNET -->|"3-Sigma Gate"| SOLVE
-    SKYNET -->|"CIE-Perez + Rayleigh Gate"| SOLVE
-    EPH --> SOLVE
-    MAG --> GEO --> SOLVE
-    SOLVE --> CLK --> EKF
-    SOLVE --> EKF
-    IMUNET -->|"ZUPT + Speed Prior"| EKF
-    LIDAR --> VIO --> EKF
-    MAG --> EKF
-    EKF --> OUT
+    STACK --> LIMB --> SIGHT
+    STACK --> STAR -->|"3-Sigma PSF Gate"| SIGHT
+    STACK --> DOME -->|"CIE-Perez + Rayleigh Gate"| SIGHT
+    IMU --> GAIT -->|"ZUPT + Speed Constraint"| ESEKF
+    EPH --> SIGHT
+    MAG --> GEO --> SIGHT
+    SIGHT --> CLOCK --> ESEKF
+    SIGHT --> ESEKF
+    DEPTH --> VIO --> ESEKF
+    MAG --> ESEKF
+    ESEKF --> NMEA
 ```
 
 ---
 
 ## All-Weather Operating Regimes
 
-SkySolve automatically transitions across six physical regimes without trusting device wall clocks, cell towers, Wi-Fi BSSIDs, or satellite GNSS:
+SkySolve transitions seamlessly across clear night skies, twilight haze, broad daylight, thick stratus overcast, and indoor optical blackouts—never reading unverified device wall clocks, cellular timing, Wi-Fi BSSIDs, or GNSS receivers:
 
-| Sky / Environment Regime | Primary Raw Observables | Independent UTC? | Demonstrated Accuracy |
+| Weather / Environment Regime | Raw Sensor Observables | Independent UTC? | Measured Single-Sight / Trajectory Accuracy |
 | :--- | :--- | :---: | :--- |
-| **Clear / Hazy Night & Twilight** | $\ge 4$ stars/planets (`R - αB` haze channel, 16-frame gyro stack) + sunlit lunar limb + low-jerk gravity | **Yes** (location-free) | **`10.24 s` UTC P50 · `4.99 km` Pos P50** (single-sight cold-start) |
-| **Broken-Cloud Gap / Moonless Twilight** | Only $4$ stars (+ visible bright planets) through cloud holes + `DisciplinedClock` holdover | Holdover (`ppm`-tracked) | **`383 m` Pos P50** (`538 m` P95, `12/12` sights solved) |
-| **Broad-Daylight Sun + Moon** | Direct solar centroid + daytime lunar limb arc (`0` stars) + barometric refraction + gravity | **Yes** (5-step parallax) | **`14.42 s` UTC P50 · `5.52 km` Pos P50** (`6/6` global sites) |
-| **Heavy Overcast / Rain / Stratus** | 14–16b linear sky-dome CIE-Perez + Rayleigh chromaticity (`SkyDomeNet`-masked) + **WMM-2025** $\mathbf{B}$ vector | Holdover or geomagnetic cold-start | **`7.53°` Sun P50** (`11.31°` heavy-cloud P50 vs. `55.06°` static) |
-| **Indoor / Storm Optical Blackout** | 100 Hz 6-axis IMU + `ImuMotionNet` ZUPT/pedestrian speed prior + gyro-derotated FAST+FERN VIO + barometer | Holdover (`ppm`-tracked) | **`11.6 m` median drift** over 60 s / ~80 m GPS-denied walk |
-| **Registered Local Facility / Canyon** | Monocular camera frame matched against a locally surveyed LiDAR / RGB-D `.atlas` point cloud | Holdover | **Sub-decimeter (`< 0.10 m`)** metric relocalization |
+| **Clear or Hazy Night & Twilight** | $\ge 4$ stars/planets (`R - αB` haze band, 16-frame gyro stack) + sunlit lunar limb + low-jerk gravity | **Yes** (location-free) | **`10.24 s` UTC P50 · `4.99 km` Pos P50** (cold-start) |
+| **Broken-Cloud Gap / Moonless Twilight** | $4$ stars (+ visible planets) through cloud breaks + `DisciplinedClock` holdover | Holdover (`ppm`-tracked) | **`383 m` Pos P50** (`538 m` P95, `12 / 12` sights) |
+| **Broad-Daylight Sun + Moon** | Direct solar centroid + daytime lunar limb arc (`0` stars) + barometric refraction + gravity | **Yes** (5-step parallax) | **`14.42 s` UTC P50 · `5.52 km` Pos P50** (`6 / 6` global sites) |
+| **Heavy Overcast / Rain / Stratus** | 14–16b linear sky-dome CIE-Perez + Rayleigh dipole (`SkyDomeNet`-masked) + **WMM-2025** $\mathbf{B}$ field | Holdover or geomagnetic cold-start | **`7.53°` Sun P50** (`11.31°` heavy-cloud P50 vs. `55.06°` static) |
+| **Indoor / Storm Optical Blackout** | 100 Hz 6-axis IMU + `ImuMotionNet` ZUPT/pedestrian speed prior + gyro-derotated FAST+FERN VIO + barometer | Holdover (`ppm`-tracked) | **`11.6 m` median drift** over 60 s (`~80 m`) GPS-denied walk |
+| **Surveyed Facility / Urban Canyon** | Live 640-px frame matched against a locally surveyed LiDAR / RGB-D `.atlas` map | Holdover | **Sub-decimeter (`< 0.10 m`)** 6-DoF relocalization |
 
 ---
 
-## Empirical Benchmarks & RTX 4090 A/B Ablation
+## Empirical Benchmarks & A/B Ablation
 
-Pure end-to-end neural localization hallucinates unconstrained coordinates outside its training distribution, while purely static threshold/least-squares pipelines break down on bright cloud-edge scattering ("silver linings"), urban building silhouettes, low-SNR twilight PSFs, and handheld gait dynamics.
+Unconstrained neural localization models hallucinate arbitrary coordinates outside their training distribution, whereas purely static heuristics fail on cloud-edge forward-scattering spikes ("silver linings"), sunlit building walls, sub-4$\sigma$ twilight star PSFs, and pocket/handheld gait oscillations.
 
-In SkySolve, `train_pnt` evaluates every neural head against a strict analytical/static control on held-out validation data and **only sets the enable bit (`flags = 0b111`) in `data/perception.bin` if the physics-gated hybrid strictly outperforms the static baseline**:
+In SkySolve, [`src/bin/train_pnt.rs`](src/bin/train_pnt.rs) benchmarks every neural head against an analytical static baseline on held-out validation scenes and **only enables a head's bitflag (`flags = 0b111`) in `data/perception.bin` if the physics-gated hybrid strictly beats the pure-static control**.
 
-### 1. Held-Out Perception Micro-Net Ablation (`cargo run --release --locked --bin train_pnt`)
+### 1. Held-Out Perception Micro-Net Ablation (`target/release/train_pnt`)
 
-| Subsystem (`data/perception.bin` = `20,528 B` total) | Pure Static Physics Control | Physics-Gated Hybrid | Measured Gain |
+| Micro-Network (`20,528 B` combined binary) | Pure Static Physics Control | Physics-Gated Hybrid | Empirical Gain |
 | :--- | :--- | :--- | :--- |
-| **`SkyDomeNet`** (`4,733` params · $8\times 16$ polar radiance/chromaticity dome across broken clouds, buildings, glare & partial FOVs) | `54.46°` P50 (`109.20°` P95)<br>`55.06°` heavy-overcast P50 | **`7.53°` P50** (`36.11°` P95)<br>**`11.31°` heavy-overcast P50** | **7.2× lower median solar angular error** (`0.37 ms`/solve) |
-| **`StarPatchNet`** (`2,275` params · $7\times 7$ dual-band PSF discriminator + sub-pixel centroid regressor, $N = 8,192$) | `F1 = 0.6114` (`2,315` false positives)<br>`0.267 px` centroid RMS | **`F1 = 0.9822`** (`61` false positives)<br>**`0.220 px` centroid RMS** | **38× fewer false celestial peaks** in haze & cloud wisps |
-| **`ImuMotionNet`** (`2,933` params · 24-feature time/spectral 100 Hz 6-axis window, $N = 8,192$) | `70.0%` regime accuracy<br>`8.456 m/s` speed RMSE | **`100.0%` regime accuracy**<br>**`1.225 m/s` speed RMSE** | **6.9× lower inertial velocity error** |
+| **`SkyDomeNet`** (`4,733` params · $8\times 16$ polar radiance/chromaticity dome across broken cumulus, buildings, lens glare & partial FOVs) | `54.46°` P50 (`109.20°` P95)<br>`55.06°` heavy-overcast P50 | **`7.53°` P50** (`36.11°` P95)<br>**`11.31°` heavy-overcast P50** | **7.2× lower median solar vector error** (`0.37 ms`/solve) |
+| **`StarPatchNet`** (`2,275` params · $7\times 7$ dual-band PSF classifier + sub-pixel centroid regressor, $N = 8,192$) | `F1 = 0.6114` (`2,315` false positives)<br>`0.267 px` centroid RMS | **`F1 = 0.9822`** (`61` false positives)<br>**`0.220 px` centroid RMS** | **38× fewer false star detections** in haze & cloud wisps |
+| **`ImuMotionNet`** (`2,933` params · 24-feature time/spectral 100 Hz 6-axis window, $N = 8,192$) | `70.0%` regime accuracy<br>`8.456 m/s` speed RMSE | **`100.0%` regime accuracy**<br>**`1.225 m/s` speed RMSE** | **6.9× lower inertial speed RMSE** |
 
-### 2. End-to-End 6-Regime PNT Benchmark (`cargo run --release --locked --bin skybench -- --all-weather --ab-compare`)
+### 2. End-to-End 6-Regime PNT Benchmark (`target/release/skybench --all-weather --ab-compare`)
 
-| Benchmark Scenario | Legacy 8-Bit / Static Baseline | SkySolve Raw-Sensor Hybrid | Improvement |
+| Benchmark Suite | Legacy 8-Bit / Static Control | SkySolve Raw-Sensor Hybrid | Improvement |
 | :--- | :--- | :--- | :--- |
-| **Cold-Start Night PNT** (`16`-frame linear burst stack + EKF tilt leveling vs. single 8-bit frame) | `103.00 s` UTC P50<br>`52.81 km` Position P50 | **`10.24 s` UTC P50**<br>**`4.99 km` Position P50** | **10.1× timing accuracy**<br>**10.6× position accuracy** |
-| **All-Phase Lunar Astrometry** ($35^\circ$ thin crescent $\to 90^\circ$ quarter $\to 180^\circ$ full, $f = 1500\text{ px}$) | `2.983 px` phase centroid bias<br>(`~765 s` UTC / `~354 km` lon bias) | **`0.198 px` limb fit error**<br>(`~51 s` UTC / `~23 km` single-frame) | **15.1× lower lunar phase bias** |
-| **4-Star Cloud-Gap / Twilight** (with disciplined clock prior) | `0 / 12` fixes (requires $\ge 6$ stars) | **`12 / 12` fixes · `383 m` P50** (`538 m` P95) | Unlocks cloud-gap astrometry |
+| **Cold-Start Night PNT** (`16`-frame linear burst stack + EKF gravity leveling vs. single 8-bit frame) | `103.00 s` UTC P50<br>`52.81 km` Position P50 | **`10.24 s` UTC P50**<br>**`4.99 km` Position P50** | **10.1× timing accuracy**<br>**10.6× position accuracy** |
+| **All-Phase Lunar Astrometry** ($35^\circ$ crescent $\to 90^\circ$ quarter $\to 180^\circ$ full, $f = 1500\text{ px}$) | `2.983 px` phase centroid bias<br>(`~765 s` UTC / `~354 km` lon bias) | **`0.198 px` limb fit error**<br>(`~51 s` UTC / `~23 km` single-frame) | **15.1× lower lunar phase bias** |
+| **4-Star Broken-Cloud / Twilight Sight** (with disciplined clock prior) | `0 / 12` fixes (requires $\ge 6$ stars) | **`12 / 12` fixes · `383 m` P50** (`538 m` P95) | Unlocks cloud-gap astrometry |
 | **Broad-Daylight Sun + Moon Cold-Start** (`0` stars, 6 global sites) | Unsupported (`0 / 6`) | **`6 / 6` sites · `14.42 s` UTC P50 · `5.52 km` Pos P50** | Full daytime zero-star cold-start |
-| **60 s GPS-Denied Storm / Indoor Walk** (`~80 m` pocket/handheld trajectory) | `15.8 m` P50 (`29.5 m` P95) | **`11.6 m` P50 (`17.3 m` P95)** | **1.7× tighter P95 dead-reckoning** |
+| **60 s GPS-Denied Storm / Indoor Walk** (`~80 m` handheld trajectory) | `15.8 m` P50 (`29.5 m` P95) | **`11.6 m` P50 (`17.3 m` P95)** | **1.7× tighter P95 dead-reckoning** |
 
 ---
 
 ## Physical & Mathematical Foundations
 
-### 1. Gyro-Warped Multi-Frame Linear Radiometry (`src/raw.rs`)
-Given $N$ raw 10–16 bit Bayer (`RGGB`/`BGGR`/`GRBG`/`GBRG`) or linear frames captured at monotonic timestamps $t_0, \dots, t_{N-1}$ alongside 100 Hz gyroscope angular rates $\boldsymbol{\omega}_{\text{cam}}(t)$, SkySolve integrates the exact $\mathrm{SO}(3)$ inter-frame camera rotation $R_k = \prod \exp([\boldsymbol{\omega}_{\text{cam}}\,\Delta t]_\times)$ and warps each frame onto the reference optical plane via projective homography $H_k = K R_k K^{-1}$. Per-pixel temporal outlier clipping rejects fixed-pattern CMOS hot pixels while boosting faint star and sky-dome photon SNR by $\sqrt{N}$, paired with a long-wavelength haze-penetrating luminance channel $L_{\text{haze}} = \max(0, R - \alpha B)$.
+### 1. Gyro-Warped $\mathrm{SO}(3)$ Linear Burst Radiometry ([`src/raw.rs`](src/raw.rs))
+Given $N$ raw 10–16 bit Bayer (`RGGB`/`BGGR`/`GRBG`/`GBRG`) or linear exposures at monotonic timestamps $t_0, \dots, t_{N-1}$ with 100 Hz camera-frame angular velocity $\boldsymbol{\omega}_{\text{cam}}(t)$, SkySolve integrates the exact inter-frame rotation $R_k = \prod \exp([\boldsymbol{\omega}_{\text{cam}}\,\Delta t]_\times) \in \mathrm{SO}(3)$ and projects each exposure onto the reference focal plane via $H_k = K R_k K^{-1}$. Temporal outlier rejection eliminates fixed-pattern CMOS hot pixels while achieving $\sqrt{N}$ shot-noise reduction alongside a long-wavelength Mie-haze channel $L_{\text{haze}} = \max(0, R - \alpha B)$.
 
-### 2. Zero-Trust Lunar UTC & 2-State Kalman `DisciplinedClock` (`src/ephemeris.rs`, `src/sky.rs`, `src/nav.rs`)
-Because the Moon advances across the ICRS star background at $\sim 0.55''/\text{s}$ and its topocentric parallax shifts by up to $\sim 1^\circ$ across Earth's radius, simultaneous observation of camera attitude in ICRS (via 4-star geometric hashing over 2,536 HYG v3.8 stars + Wahba SVD + bright planet refinement) and the Moon's geometric center (via outward-normal gradient Hough voting + Huber-reweighted Gauss-Newton circle fitting on the sunlit outer limb) yields **location-free absolute UTC** without knowing the user's latitude, longitude, or calendar clock. Validated independent UTC sights feed a 2-state `[offset_s, drift_ppm]` Kalman `DisciplinedClock` that learns the local quartz oscillator's frequency skew and rejects spoofed or anomalous time jumps beyond $3.2\sigma$.
+### 2. Location-Free Lunar UTC & 2-State Kalman `DisciplinedClock` ([`src/ephemeris.rs`](src/ephemeris.rs), [`src/sky.rs`](src/sky.rs), [`src/nav.rs`](src/nav.rs))
+The Moon moves across the ICRS celestial sphere at $\sim 0.55''/\text{s}$ while exhibiting up to $\sim 1^\circ$ of topocentric diurnal parallax. Simultaneously locking 3D camera attitude in ICRS (via 4-star geometric hashing over 2,536 HYG v3.8 stars, Wahba SVD, and Standish J2000 bright-planet refinement) and the Moon's true center of figure (via outward-normal bilinear gradient NMS, Hough center voting, and Huber-reweighted Gauss-Newton circle fitting along the sunlit limb) determines **independent absolute UTC** via 5-step topocentric parallax contraction over 6-point quintic Lagrange JPL DE421 tables. Verified UTC fixes discipline a 2-state `[offset_s, drift_ppm]` Kalman clock filter that tracks local quartz crystal frequency skew and gates out $>3.2\sigma$ timing anomalies.
 
-### 3. Overcast CIE-Perez Sky-Dome & NOAA WMM-2025 Geomagnetism (`src/raw.rs`, `src/geophys.rs`)
-Under 100% overcast stratus cloud cover where no solar disk or stars exist, multiple Mie scattering preserves a subtle ($8\text{–}25\%$) circumsolar radiance dipole atop zenith-brightened CIE overcast luminance $\text{CIE}(z) = (1 + b\cos z)/(1 + b)$, invisible in 8-bit clipped sRGB but well-resolved in 14–16 bit linear Bayer data. `SkyDomeNet` masks out horizon obstructions, wet-lens glare, and broken-cloud edge spikes so an analytical weighted least-squares dipole fit on $L(\mathbf{d})/\text{CIE}(z)$ and centered Rayleigh $(B-R)/(B+R)$ chromaticity recovers the true solar vector. Fusing this vector with all 90 official NOAA/BGS **WMM-2025** ($n = 1..12$) spherical harmonic Gauss coefficients and secular rates resolves overcast horizontal position—even cold-start across all seasons via joint geomagnetic $(|\mathbf{B}|, \text{Dip } I)$ disambiguation.
+### 3. Overcast CIE-Perez Sky-Dome Inversion & NOAA WMM-2025 ([`src/raw.rs`](src/raw.rs), [`src/geophys.rs`](src/geophys.rs))
+Even beneath opaque stratus overcast ($\tau > 10$), anisotropic Mie multiple scattering preserves an $8\text{–}25\%$ circumsolar radiance gradient modulated by zenith-brightened CIE luminance $\text{CIE}(z) = (1 + b\cos z)/(1 + b)$. While clipped or crushed in 8-bit JPEG/WebRTC video, this gradient is cleanly resolved in 14–16 bit linear Bayer super-pixels. `SkyDomeNet` masks out horizon buildings, tree canopies, and cloud-edge silver-lining spikes, feeding a $3\sigma$-gated weighted least-squares inversion over CIE-normalized linear radiance $L(\mathbf{d})/\text{CIE}(z)$ and centered Rayleigh $(B-R)/(B+R)$ chromaticity. Combining this solar vector with all 90 official NOAA/BGS **WMM-2025** ($n = 1..12$) spherical harmonic Gauss coefficients + secular rates and 2-step fixed-point Saemundsson barometric refraction yields overcast WGS-84 fixes across all seasons.
 
-### 4. 15-State Error-State EKF & Monocular Visual-Inertial Odometry (`src/nav.rs`, `src/vision.rs`)
-Between sky sights, a 15-state Error-State EKF propagates nominal WGS-84 position, ENU velocity, unit quaternion attitude $q_{\text{body}\to\text{ENU}}$, accelerometer bias, and gyroscope bias at 100 Hz while tracking error covariance $P \in \mathbb{R}^{15\times 15}$ over $\delta\mathbf{x} = [\delta\mathbf{p}, \delta\mathbf{v}, \delta\boldsymbol{\theta}, \delta\mathbf{b}_a, \delta\mathbf{b}_g]^T$. Stationary low-jerk windows tighten gravity alignment below $0.01^\circ$; barometric static pressure stabilizes vertical altitude; `ImuMotionNet` applies ZUPT and pedestrian pseudo-velocity constraints; and gyro-derotated FAST corners + 128-bit learned FERN binary descriptors provide monocular optical-parallax odometry and sub-decimeter relocalization inside surveyed `.atlas` scenes.
+### 4. 15-State Error-State EKF, Monocular VIO & NMEA-0183 ([`src/nav.rs`](src/nav.rs), [`src/vision.rs`](src/vision.rs), [`src/nmea.rs`](src/nmea.rs))
+Between celestial sights, a 15-state Error-State EKF integrates 100 Hz strapdown inertial kinematics over nominal WGS-84 geodetic coordinates, ENU velocity, attitude $q_{\text{body}\to\text{ENU}}$, accelerometer bias, and gyroscope bias while propagating error covariance $P \in \mathbb{R}^{15\times 15}$ over $\delta\mathbf{x} = [\delta\mathbf{p}, \delta\mathbf{v}, \delta\boldsymbol{\theta}, \delta\mathbf{b}_a, \delta\mathbf{b}_g]^T$. Low-jerk stationary bursts converge gravity tilt uncertainty below $0.01^\circ$; barometric pressure stabilizes vertical altitude; `ImuMotionNet` applies ZUPT and pedestrian speed constraints; and gyro-derotated FAST features + 128-bit FERN descriptors provide monocular optical-flow odometry. Every state update emits checksummed NMEA-0183 `$GPGGA`, `$GPRMC`, `$GPZDA`, and `$GPGST` (1-sigma latitude/longitude/altitude meter error ellipse) sentences.
 
 ---
 
-## Quick Start
+## Build & CLI Reference
 
 ### Prerequisites
-- **Rust** (`1.80+` with `wasm32-unknown-unknown` target installed)
-- **Bun** (`1.1+`) for bundling the single-file offline PWA and running the OIDC/Training server
-- **CUDA Toolkit** (`nvcc` + NVIDIA Driver `libcuda.so.1`, optional — only required when running GPU `train_pnt` without `--cpu`)
-- **Xcode 15.4+** (`iOS 17.0+`, optional — for building and deploying the native iPhone 15 Pro hardware app)
+- **Rust** `1.80+` with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
+- **Bun** `1.1+` for single-file WASM/PWA bundling and the HTTPS/Unix-socket OIDC server
+- **CUDA Toolkit** (`nvcc` + `libcuda.so.1` driver, optional — required only for GPU `train_pnt` execution)
+- **Xcode 15.4+** (`iOS 17.0+`, optional — for building [`ios/SkySolve.xcodeproj`](ios/SkySolve.xcodeproj))
 
-### Build, Test & Benchmark
+### Compile, Test & Verify
 
 ```sh
-# 1. Compile native release CLI binaries (skysolve_pnt, skybench, train_pnt, atlas)
+# 1. Build optimized native CLI binaries (skysolve_pnt, skybench, train_pnt, atlas)
 cargo build --release --locked --bins
 
-# 2. Compile the offline WebAssembly engine & sync bundle to dist/ and ios/SkySolve/Resources/
+# 2. Build the offline WebAssembly bundle (dist/index.html + ios/SkySolve/Resources/index.html)
 bun run build
 
-# 3. Run strict TypeScript check, all 21 Rust unit tests, and end-to-end WASM + CLI verification
+# 3. Run strict TypeScript check, all 21 Rust unit tests, and WASM + CLI isolation verification
 bun run check
 
-# 4. Run the 6-regime all-weather PNT & A/B ablation benchmark
-cargo run --release --locked --bin skybench -- --all-weather --ab-compare
-
-# 5. Run the multi-phase cold-start -> overcast -> indoor EKF + NMEA-0183 self-test
-cargo run --release --locked --bin skysolve_pnt -- --self-test --nmea
-
-# 6. Verify SHA-256 integrity across all tracked repository files
+# 4. Verify SHA-256 cryptographic integrity across every tracked repository file
 sha256sum -c MANIFEST.sha256
 ```
 
-### Solve Raw `.DNG` Photos or `.skypack` Field Bundles via CLI
+### Standalone Rust CLI Operations
 
 ```sh
-# Replay a multi-frame 14/16-bit Bayer RAW + 100 Hz IMU .skypack capture to NMEA-0183
+# Multi-phase cold-start night -> daytime overcast -> indoor dead-reckoning NMEA-0183 self-test
+target/release/skysolve_pnt --self-test --nmea
+
+# Replay an iPhone 15 Pro 14/16-bit Bayer RAW + 100 Hz IMU .skypack capture
 target/release/skysolve_pnt replay path/to/capture.skypack --nmea
 
-# Solve an uncompressed 12–16 bit DNG/TIFF RAW sky photo directly with gravity & magnetometer vectors
-target/release/skysolve_pnt dng sky.dng --up 0.0,0.42,-0.91 --mag 4.2,-21.5,38.0 --nmea
-```
+# Solve an uncompressed 12–16 bit DNG/TIFF RAW sky exposure with gravity & magnetometer vectors
+target/release/skysolve_pnt dng exposure.dng --up 0.0,0.42,-0.91 --mag 4.2,-21.5,38.0 --nmea
 
-### Train or Fine-Tune Perception Micro-Nets on GPU (CUDA PTX)
+# Run the 6-regime all-weather PNT & perception A/B ablation benchmark
+target/release/skybench --all-weather --ab-compare
 
-```sh
-# Full radiative-transfer + PSF + 100 Hz IMU simulation, CUDA PTX training & A/B gate from scratch
+# Train perception micro-nets from scratch on GPU or warm-start fine-tune on real .skypack captures
 target/release/train_pnt
-
-# Warm-start GPU fine-tuning ingesting real iPhone 15 Pro .skypack field captures (64x azimuth-augmented)
-target/release/train_pnt --ingest var/skysolve/captures
+target/release/train_pnt --ingest /var/lib/skysolve/captures
 ```
 
 ---
 
-## Native iOS 17+ Hardware Application (`ios/SkySolve.xcodeproj`)
+## Native iOS 17+ Hardware Client
 
-While the offline WebAssembly PWA (`dist/index.html`) runs in any modern browser, iOS Safari caps WebRTC video streams to 8-bit tone-mapped sRGB. The native Xcode application under [`ios/`](ios/) unlocks the full physical sensor hardware of the **iPhone 15 Pro** (`iOS 17.0+`):
+Browser sandboxes restrict WebRTC camera streams on iOS to 8-bit tone-mapped YUV. The native Xcode application ([`ios/SkySolve.xcodeproj`](ios/SkySolve.xcodeproj)) interfaces directly with Apple's low-level camera, inertial, LiDAR, and Secure Enclave / Keychain APIs on **iPhone 15 Pro** (`iOS 17.0+`):
 
-- **True 14-Bit Bayer RAW Burst Capture ([`OpticsCaptureEngine.swift`](ios/SkySolve/Sensors/OpticsCaptureEngine.swift))**: Drives `AVCapturePhotoOutput` (`isBayerRAWPixelFormat`) across the **0.5× Ultra-Wide (13 mm)**, **1× Main (24 mm)**, and **3× Telephoto (77 mm)** lenses, rotating $2\times 2$ Bayer CFA quads $90^\circ$ CW into portrait device alignment and aggregating $k\times k$ same-color super-pixels into 16-bit linear photon counts (`+12 dB` per-site SNR) with exact `AVCameraCalibrationData` intrinsics and optional lossless 12 MP `.DNG` sidecars.
-- **100 Hz CoreMotion + Barometer ([`MotionSensorHub.swift`](ios/SkySolve/Sensors/MotionSensorHub.swift))**: Streams 100 Hz zenith-referenced specific force (`accel`), angular velocity (`gyro`), calibrated 3-axis geomagnetic flux density (`mag_ut`), and `CMAltimeter` static pressure (`hPa`).
-- **ARKit LiDAR RGB-D Scene Survey**: Streams aligned 640-px luminance + millimeter-quantized `sceneDepth` + 6-DoF ENU poses to construct local 3D `.atlas` maps on-device.
-- **Zero-Trust Ground-Truth Isolation ([`TrainingGroundTruth.swift`](ios/SkySolve/Sensors/TrainingGroundTruth.swift))**: `CLLocationManager` is instantiated exclusively inside **Training Studio** to write trailing `EVALTRTH` evaluation footers into uploaded training packs; the live PNT solver and `OpticsWebBridge` have zero reference to CoreLocation.
-
-### Building in Xcode
-1. Run `bun run build` on your workstation (or run [`ios/scripts/build_rust_ios.sh`](ios/scripts/build_rust_ios.sh) if linking `libskysolve.a` directly via C FFI [`skysolve.h`](ios/SkySolveCore/skysolve.h)).
-2. Open [`ios/SkySolve.xcodeproj`](ios/SkySolve.xcodeproj) in Xcode 15.4+.
-3. Optionally set `SkySolveDefaultDomain` in [`ios/SkySolve/Info.plist`](ios/SkySolve/Info.plist) to your production HTTPS domain, select your Apple Developer signing team and connected iPhone, and click **Run**.
+- **14-Bit Un-Demosaiced Bayer RAW Bursts ([`OpticsCaptureEngine.swift`](ios/SkySolve/Sensors/OpticsCaptureEngine.swift))**: Captures true 14-bit sensor data via `AVCapturePhotoOutput` (`isBayerRAWPixelFormat`) across the **0.5× Ultra-Wide (13 mm)**, **1× Main (24 mm)**, and **3× Telephoto (77 mm)** modules. Native landscape CMOS buffers are rotated $90^\circ$ CW at the $2\times 2$ Bayer CFA quad level (`RGGB` $\to$ `GRBG`) to align sub-pixel optical axes with portrait `CoreMotion` axes, then photon-summed over $k\times k$ same-color super-pixels into 16-bit linear dynamic range (`+12 dB` SNR) alongside factory `AVCameraCalibrationData` intrinsics and optional lossless 12 MP `.DNG` sidecars.
+- **100 Hz CoreMotion & Barometry ([`MotionSensorHub.swift`](ios/SkySolve/Sensors/MotionSensorHub.swift))**: Streams 100 Hz zenith-positive specific force (`accel`), 3-axis `gyro`, calibrated geomagnetic vector (`mag_ut`), and `CMAltimeter` pressure (`hPa`).
+- **ARKit LiDAR RGB-D Survey**: Streams synchronized 640-px luminance, millimeter-quantized `sceneDepth`, and 6-DoF ENU poses to compile `.atlas` maps on-device.
+- **Strict Ground-Truth Isolation ([`TrainingGroundTruth.swift`](ios/SkySolve/Sensors/TrainingGroundTruth.swift))**: `CLLocationManager` is used exclusively inside **Training Studio** to append isolated `EVALTRTH` evaluation footers to training uploads; `OpticsWebBridge` and the live PNT solver have zero access to CoreLocation.
+- **App Transport Security & Domain OIDC ([`OidcAuthManager.swift`](ios/SkySolve/Bridge/OidcAuthManager.swift), [`Info.plist`](ios/SkySolve/Info.plist))**: Enforces strict HTTPS TLS with zero ATS exceptions, `ASWebAuthenticationSession` (`skysolve://oauth/callback`) `S256` PKCE sign-in, native `Security.framework` `RS256` & `ES256` `id_token` JWS verification, device-only Keychain token storage, single-flight coalesced `refresh_token` rotation, SHA-256 upload integrity headers, and offline capture queuing (`Documents/PendingTraining/`).
 
 ---
 
-## Production HTTPS Domain & OIDC / OAuth 2.0 PKCE Service
+## Production HTTPS & OIDC Deployment
 
-The offline PNT web application (`/`) requires zero authentication and works permanently offline after first load. All `/api/*` training ingestion, model distribution, and GPU retraining endpoints are protected by **OpenID Connect 1.0 + OAuth 2.0 Authorization Code with PKCE (`S256`)** ([`oidc.ts`](oidc.ts), [`serve.ts`](serve.ts), [`OidcAuthManager.swift`](ios/SkySolve/Bridge/OidcAuthManager.swift)).
+The offline WebAssembly PNT application (`/`) is served publicly without login so navigation and timing work offline anywhere. All `/api/*` training ingestion, model distribution, and GPU retraining routes require **OpenID Connect 1.0 / OAuth 2.0 Authorization Code + PKCE (`S256`)** Bearer tokens ([`oidc.ts`](oidc.ts), [`serve.ts`](serve.ts)).
+
+`serve.ts` binds cleanly to a **local Unix domain socket** (`UNIX_SOCKET=/run/skysolve/skysolve.sock`, `0660`) behind Caddy/Nginx TLS `443`, or terminates **HTTPS directly on TCP `443`** when `CERT` and `KEY` are provided.
 
 ```mermaid
 sequenceDiagram
-    participant App as iOS App (OidcAuthManager + Keychain)
-    participant AS as ASWebAuthenticationSession
-    participant API as SkySolve Domain (serve.ts / oidc.ts)
-    participant GPU as Pre-Compiled Rust + CUDA Binaries
+    participant iOS as iPhone 15 Pro (OidcAuthManager + Keychain)
+    participant Auth as ASWebAuthenticationSession
+    participant Edge as HTTPS Domain (TLS 443 -> unix:/run/skysolve/skysolve.sock)
+    participant GPU as Pre-Compiled Rust & CUDA Binaries
 
-    App->>API: GET https://domain/api/auth/config
-    API-->>App: { issuer, discovery_url, client_id, scopes }
-    App->>API: GET /.well-known/openid-configuration & jwks_uri
-    App->>AS: Launch /oauth/authorize (PKCE S256 + state + nonce)
-    AS->>API: Authenticate (Passkey / Password / SSO, __Host- cookie)
-    API-->>AS: 303 skysolve://oauth/callback?code=...&state=...&iss=...
-    AS-->>App: Callback URL
-    App->>API: POST /oauth/token (code + code_verifier)
-    API-->>App: { access_token, id_token, refresh_token }
-    Note over App: Verify RS256/ES256 JWS via SecKeyVerifySignature + iss, aud, exp, nonce, at_hash -> Keychain
-    App->>API: POST /api/training/skypack (Bearer + X-SkySolve-Content-SHA256)
-    API->>GPU: skysolve_pnt replay (blind accuracy vs. EVALTRTH)
-    GPU-->>API: Blind PNT solution + metric error
-    API-->>App: 200 OK { sha256, deduplicated, blind_eval }
-    App->>API: POST /api/training/retrain (requires training:retrain scope)
-    API->>GPU: train_pnt --ingest var/skysolve/captures (RTX 4090 PTX)
-    GPU-->>API: Validated perception-<sha>.bin promoted
+    iOS->>Edge: GET https://pnt.yourdomain.com/api/auth/config
+    Edge-->>iOS: { mode, issuer, discovery_url, client_id, scopes }
+    iOS->>Edge: GET /.well-known/openid-configuration & jwks_uri
+    iOS->>Auth: /oauth/authorize (PKCE S256 + state + nonce)
+    Auth->>Edge: Authenticate (__Host-skysolve_oidc cookie, CSP nonce, CSRF)
+    Edge-->>Auth: 303 skysolve://oauth/callback?code=...&state=...&iss=...
+    Auth-->>iOS: Callback URL
+    iOS->>Edge: POST /oauth/token (code + code_verifier)
+    Edge-->>iOS: { access_token, id_token (at_hash), refresh_token }
+    Note over iOS: Verify RS256/ES256 JWS via SecKeyVerifySignature + iss, aud, exp, nonce, at_hash -> Keychain
+    iOS->>Edge: POST /api/training/skypack (Bearer + X-SkySolve-Content-SHA256)
+    Edge->>GPU: skysolve_pnt replay (blind evaluation vs. EVALTRTH)
+    GPU-->>Edge: Blind WGS-84 fix + horizontal error (m)
+    Edge-->>iOS: 200 OK { sha256, deduplicated, blind_eval }
+    iOS->>Edge: POST /api/training/retrain (requires training:retrain scope)
+    Edge->>GPU: train_pnt --ingest /var/lib/skysolve/captures
+    GPU-->>Edge: Validated perception-<sha>.bin promoted atomically
 ```
 
-### Deployment Mode A: Self-Contained Domain OIDC Provider
+### 1. Provision systemd + TLS `443` Reverse Proxy (Built-In Domain OIDC)
 
-`serve.ts` includes a complete RFC-compliant OIDC 1.0 provider featuring multi-key `RS256` JWKS rotation, `scrypt` (`N=16384, r=8, p=1`) credential storage, HMAC-bound CSRF tokens, per-request cryptographic nonce CSP, `__Host-` HTTPS session cookies, single-use authorization code replay revocation (RFC 6749 §10.5), and OAuth 2.1 refresh-token family reuse detection.
+Ready-to-deploy production templates are provided in [`deploy/skysolve.service`](deploy/skysolve.service) and [`deploy/Caddyfile`](deploy/Caddyfile):
 
 ```sh
-# 1. Build release binaries & frontend bundle
+# 1. Build release binaries & single-file WASM bundle into /opt/skysolve
 cargo build --release --locked --bins
 bun run build
 
-# 2. Provision role-scoped OIDC accounts (stored 0600 in var/skysolve/auth/oidc-state.json)
-OIDC_USER_PASSWORD='<strong-admin-secret>' bun serve.ts user create admin --role admin
-OIDC_USER_PASSWORD='<strong-field-secret>' bun serve.ts user create field01 --role contributor
+# 2. Provision role-scoped OIDC accounts (scrypt N=16384,r=8,p=1 in /var/lib/skysolve/auth/oidc-state.json 0600)
+SKYSOLVE_DATA_DIR=/var/lib/skysolve OIDC_USER_PASSWORD='<strong-admin-secret>' \
+  bun serve.ts user create admin --role admin
 
-# Optional zero-downtime RS256 signing key rotation (retains prior public keys in JWKS)
-bun serve.ts keys rotate
+SKYSOLVE_DATA_DIR=/var/lib/skysolve OIDC_USER_PASSWORD='<strong-field-secret>' \
+  bun serve.ts user create collector01 --role contributor
 
-# 3. Launch behind your TLS reverse proxy (or pass CERT=... KEY=... directly)
-PUBLIC_ORIGIN=https://pnt.yourdomain.com \
-TRUST_PROXY=true \
-HOST=127.0.0.1 PORT=3000 \
-bun run start
+# Optional zero-downtime RS256 signing key rotation (retains prior public keys in /.well-known/jwks.json)
+SKYSOLVE_DATA_DIR=/var/lib/skysolve bun serve.ts keys rotate
+
+# 3. Enable hardened systemd daemon (/run/skysolve/skysolve.sock) & HTTPS 443 proxy
+sudo cp deploy/skysolve.service /etc/systemd/system/skysolve.service
+sudo systemctl daemon-reload && sudo systemctl enable --now skysolve.service
 ```
 
-### Deployment Mode B: External OIDC Identity Provider Federation
-
-Point `OIDC_ISSUER_URL` at any external OIDC-compliant domain (Keycloak, Authentik, Okta, Auth0, Zitadel, Pocket ID, etc.). `oidc.ts` discovers `${OIDC_ISSUER_URL}/.well-known/openid-configuration`, caches `jwks_uri` with automatic `kid`-miss rotation refresh, and verifies `RS256`, `RS384`, `RS512`, `ES256` (`P-256`), `ES384`, and `EdDSA` (`Ed25519`) JWT signatures:
+To terminate **TLS `443` directly** in `serve.ts` without an upstream proxy:
 
 ```sh
 PUBLIC_ORIGIN=https://pnt.yourdomain.com \
-OIDC_ISSUER_URL=https://id.yourdomain.com \
-OIDC_CLIENT_ID=skysolve-ios \
-OIDC_AUDIENCE=https://pnt.yourdomain.com/api \
-TRUST_PROXY=true \
-HOST=127.0.0.1 PORT=3000 \
+CERT=/etc/ssl/pnt.yourdomain.com/fullchain.pem \
+KEY=/etc/ssl/pnt.yourdomain.com/privkey.pem \
+SKYSOLVE_DATA_DIR=/var/lib/skysolve \
 bun run start
 ```
 
-### HTTP Endpoints & Environment Configuration
+### 2. Federating with an External OIDC Domain (Keycloak, Authentik, Okta, Auth0, Zitadel)
 
-| Endpoint | Auth / Required Scope | Purpose |
+Set `OIDC_ISSUER_URL` in [`deploy/skysolve.service`](deploy/skysolve.service) to delegate authentication to an external identity domain. `oidc.ts` automatically discovers `${OIDC_ISSUER_URL}/.well-known/openid-configuration`, caches `jwks_uri` with `kid`-rotation refresh, and verifies `RS256`, `RS384`, `RS512`, `ES256` (`P-256`), `ES384`, and `EdDSA` (`Ed25519`) Bearer tokens:
+
+```ini
+Environment=PUBLIC_ORIGIN=https://pnt.yourdomain.com
+Environment=OIDC_ISSUER_URL=https://id.yourdomain.com
+Environment=OIDC_CLIENT_ID=skysolve-ios
+Environment=OIDC_AUDIENCE=https://pnt.yourdomain.com/api
+Environment=TRUST_PROXY=true
+Environment=UNIX_SOCKET=/run/skysolve/skysolve.sock
+```
+
+### Production Endpoints & Configuration Reference
+
+| Route | Auth / Scope | Description |
 | :--- | :--- | :--- |
-| `GET /` · `/sw.js` · `/manifest.webmanifest` | Public (Offline PWA) | Zero-network WebAssembly PNT application |
-| `GET /healthz` | Public | Readiness probe (`skysolve_pnt`, `train_pnt`, OIDC state) |
-| `GET /api/auth/config` | Public | Domain OIDC discovery bootstrap for native iOS client |
-| `GET /.well-known/openid-configuration` | Public (Built-in mode) | OpenID Connect Discovery 1.0 metadata |
-| `GET /.well-known/jwks.json` | Public (Built-in mode) | Active + rotated public signing JWK ring |
-| `GET\|POST /oauth/authorize` | Interactive + PKCE `S256` | Authorization Code sign-in & consent endpoint |
-| `POST /oauth/token` | PKCE / Refresh Rotation | Issues `access_token`, `id_token` (`at_hash`), `refresh_token` |
+| `GET /` · `/sw.js` · `/manifest.webmanifest` | Public (Offline PWA) | Zero-network WebAssembly PNT client |
+| `GET /healthz` | Public | Liveness & binary/OIDC readiness probe |
+| `GET /api/auth/config` | Public | Domain OIDC discovery bootstrap for iOS client |
+| `GET /.well-known/openid-configuration` | Public (Built-in IdP) | OpenID Connect Discovery 1.0 document |
+| `GET /.well-known/jwks.json` | Public (Built-in IdP) | Active + rotated public signing JWK ring |
+| `GET\|POST /oauth/authorize` | Interactive + PKCE `S256` | Authorization Code sign-in (`X-Frame-Options: DENY`, nonce CSP) |
+| `POST /oauth/token` | PKCE / Refresh Rotation | Mints `access_token`, `id_token` (`at_hash`), and rotated `refresh_token` |
 | `GET\|POST /oauth/userinfo` | Bearer (`openid`) | Standard OIDC UserInfo claims |
-| `POST /oauth/revoke` · `GET /oauth/logout` | Public / Session | RFC 7009 revocation & `Clear-Site-Data` logout |
-| `GET /api/status` | Bearer (any valid token) | Capture counts, active/latest GPU job telemetry, model hash |
-| `GET /api/models/latest` | Bearer (`If-None-Match`) | Versioned `perception.bin` download with `ETag` & SHA-256 |
-| `POST /api/training/skypack` | Bearer (`training:write`) | Atomic SHA-256-verified `.skypack` (+ `.dng`) upload & blind eval |
-| `POST /api/training/dng` | Bearer (`training:write`) | Atomic SHA-256-verified raw `.DNG` upload |
-| `POST /api/training/retrain` | Bearer (`training:retrain`) | Launches asynchronous `train_pnt --ingest` GPU fine-tuning job |
-| `GET /api/training/jobs/:id` | Bearer (any valid token) | Durable job status, exit code, promoted model SHA-256 & logs |
+| `POST /oauth/revoke` · `GET /oauth/logout` | Public / Session | RFC 7009 token family revocation & `Clear-Site-Data` logout |
+| `GET /api/status` | Bearer | Capture metrics, active/latest GPU job status, active model SHA-256 |
+| `GET /api/models/latest` | Bearer (`If-None-Match`) | `ETag`-versioned `perception.bin` distribution |
+| `POST /api/training/skypack` | Bearer (`training:write`) | Atomic SHA-256-verified `.skypack` (+ `.dng`) ingestion & blind eval |
+| `POST /api/training/dng` | Bearer (`training:write`) | Atomic SHA-256-verified raw `.DNG` ingestion |
+| `POST /api/training/retrain` | Bearer (`training:retrain`) | Launches asynchronous `train_pnt --ingest` GPU fine-tuning job (`202`) |
+| `GET /api/training/jobs/:id` | Bearer | Durable job status, exit code, promoted model digest & logs |
 
-| Environment Variable | Default | Description |
+| Environment Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `PUBLIC_ORIGIN` | Request host | Canonical HTTPS origin (`https://pnt.yourdomain.com`); prevents Host-header poisoning |
-| `TRUST_PROXY` | `false` | Trust `X-Forwarded-Proto` / `X-Forwarded-Host` from upstream reverse proxy |
-| `SKYSOLVE_DATA_DIR` | `var/skysolve` | Durable runtime storage (`auth/`, `captures/`, `models/`, `jobs/`) |
+| `PUBLIC_ORIGIN` | Request host | Canonical HTTPS origin (`https://pnt.yourdomain.com`); blocks Host-header poisoning |
+| `UNIX_SOCKET` | *(Unset)* | Unix domain socket path (`/run/skysolve/skysolve.sock`, `0660`) for reverse-proxy deployments |
+| `CERT` / `KEY` | *(Unset)* | TLS certificate & private key paths (defaults TCP listener to standard HTTPS `443`) |
+| `TRUST_PROXY` | `false` | Honor `X-Real-IP` and `X-Forwarded-*` headers from trusted local proxy |
+| `SKYSOLVE_DATA_DIR` | `var/skysolve` | Durable state root (`auth/`, `captures/`, `models/`, `jobs/`) |
 | `OIDC_ISSUER_URL` | *(Built-in)* | External OIDC issuer domain URL for federated resource-server mode |
-| `OIDC_CLIENT_ID` | `skysolve-ios` | Default OAuth 2.0 public PKCE client identifier |
-| `OIDC_AUDIENCE` | `${PUBLIC_ORIGIN}/api` | Expected `aud` claim on incoming Bearer JWTs |
-| `OIDC_BOOTSTRAP_USER` / `OIDC_BOOTSTRAP_PASSWORD` | *(Unset)* | Optional declarative bootstrap of initial `admin` operator on container startup |
-| `CORS_ALLOWED_ORIGINS` | `${PUBLIC_ORIGIN}` | Comma-separated cross-origin web origins permitted via CORS |
-| `CERT` / `KEY` | *(Unset)* | Direct TLS certificate and private key paths when not behind a reverse proxy |
+| `OIDC_CLIENT_ID` | `skysolve-ios` | OAuth 2.0 public PKCE client ID advertised by `/api/auth/config` |
+| `OIDC_AUDIENCE` | `${PUBLIC_ORIGIN}/api` | Required `aud` claim on incoming Bearer access tokens |
+| `OIDC_BOOTSTRAP_USER` / `OIDC_BOOTSTRAP_PASSWORD` | *(Unset)* | Declarative bootstrap of initial `admin` operator from container/systemd secrets |
+| `CORS_ALLOWED_ORIGINS` | `${PUBLIC_ORIGIN}` | Explicit comma-separated web origins allowed via CORS |
 
 ---
 
 ## Wire Formats & Repository Layout
 
-### `SKYPACK1` Field Capture Container (`src/pack.rs`, `SkyPackEncoder.swift`)
+### `SKYPACK1` Binary Container ([`src/pack.rs`](src/pack.rs), [`SkyPackEncoder.swift`](ios/SkySolve/Bridge/SkyPackEncoder.swift))
 ```text
 +------------------+-------------------+----------------------+-------------------+-----------------------+
 | "SKYPACK1" (8 B) | hdr_len (u32 LE)  | UTF-8 JSON Header    | pay_len (u32 LE)  | Raw Linear Pixel Data |
 +------------------+-------------------+----------------------+-------------------+-----------------------+
-| Optional isolated footer (unread by live PNT solver): "EVALTRTH" (8 B) | eval_len (u32 LE) | JSON Truth |
+| Optional isolated footer (stripped by live solver): "EVALTRTH" (8 B) | eval_len (u32 LE) | JSON Truth   |
 +---------------------------------------------------------------------------------------------------------+
 ```
 
-### Repository Structure
+### Directory Structure
 ```text
 SkySolve/
 ├── Cargo.toml / Cargo.lock      # Locked Rust crate graph (serde, serde_json, nalgebra 0.33 only)
-├── cuda/
-│   └── pnt_kernels.cu           # CUDA C++ forward/backward + AdamW kernels (StarPatchNet, ImuMotionNet, SkyDomeNet)
+├── cuda/pnt_kernels.cu          # CUDA C++ forward/backward + AdamW kernels (StarPatchNet, ImuMotionNet, SkyDomeNet)
 ├── data/
-│   ├── stars.bin                # 2,536 HYG v3.8 unit vectors (mag <= 5.4)
-│   ├── lunar.bin                # 2-hour NASA/JPL DE421 Moon & Earth rotation table (2024–2033)
-│   ├── perception.bin           # Quantized i16 physics-gated micro-net weights (20,528 bytes)
+│   ├── stars.bin                # 2,536 HYG v3.8 star unit vectors (mag <= 5.4)
+│   ├── lunar.bin                # 2-hour NASA/JPL DE421 Moon & unwrapped Greenwich phase table (2024–2033)
+│   ├── perception.bin           # Quantized i16 physics-gated micro-net weights (20,528 bytes, flags=0b111)
 │   ├── fern.bin / control.bin   # Learned 128-bit binary visual descriptor & control tables
-│   └── land.json                # 1:110m Natural Earth vector coastline map for offline display
+│   └── land.json                # 1:110m Natural Earth vector coastline map for offline rendering
 ├── src/
 │   ├── ephemeris.rs             # Quintic Lagrange DE421 Moon, VSOP87 Sun, Standish J2000 planets
 │   ├── geophys.rs               # 90-term NOAA WMM-2025 spherical harmonics, baro altitude, Saemundsson refraction
-│   ├── perception.rs            # Pure-Rust zero-dependency quantized i16 inference & static fallbacks
-│   ├── raw.rs                   # 10–16b Bayer/DNG decoder, SO(3) gyro burst stacker, PSF, lunar limb, sky-dome
-│   ├── sky.rs                   # 4-star geometric hashing, Wahba SVD, all-weather celestial/geomagnetic PNT solver
+│   ├── perception.rs            # Pure-Rust zero-dependency quantized i16 inference & static controls
+│   ├── raw.rs                   # 10–16b Bayer/DNG decoder, SO(3) gyro stacker, PSF, lunar limb, CIE-Perez sky-dome
+│   ├── sky.rs                   # 4-star geometric hashing, Wahba SVD, unified all-weather PNT solver
 │   ├── nav.rs                   # 2-state Kalman DisciplinedClock, 15-state ES-EKF, FAST+FERN monocular VIO
 │   ├── vision.rs                # 3D LiDAR/RGB-D scene atlas builder & P3P RANSAC sub-decimeter relocalizer
 │   ├── nmea.rs                  # Checksummed NMEA-0183 ($GPGGA, $GPRMC, $GPZDA, $GPGST)
-│   ├── pack.rs                  # SKYPACK1 encoder/decoder & strict EVALTRTH solver isolation
+│   ├── pack.rs                  # SKYPACK1 codec & strict EVALTRTH live-solver isolation
 │   ├── bridge.rs                # WebAssembly JSON/binary ABI
-│   └── bin/
-│       ├── skysolve_pnt.rs      # Standalone CLI PNT daemon, .skypack replay & 12–16b .DNG solver
-│       ├── skybench.rs          # 6-regime all-weather & A/B ablation benchmark suite
-│       ├── train_pnt.rs         # Multi-threaded radiative simulator + CUDA Driver API PTX trainer & .skypack ingester
-│       └── atlas.rs             # Offline RGB-D scene atlas compiler
-├── ios/
-│   ├── SkySolve.xcodeproj       # Native iOS 17+ Xcode project (SwiftUI + AVFoundation RAW + CoreMotion + ARKit)
-│   ├── SkySolve/Sensors/        # 14-bit Bayer RAW super-pixel engine, 100 Hz CoreMotion hub, isolated Eval GPS
-│   ├── SkySolve/Bridge/         # OidcAuthManager (PKCE + SecKey RS256/ES256 + Keychain), TrainingApiClient, WebBridge
-│   └── SkySolve/UI/             # Full-bleed offline PNT WebContainer & native OIDC Training Studio
-├── web/                         # TypeScript offline PWA frontend, interactive globe/metric map & burst capture UI
-├── oidc.ts                      # Production OpenID Connect 1.0 + OAuth 2.0 PKCE provider & external JWKS verifier
-├── serve.ts                     # HTTPS domain server, operator CLI, SHA-256 capture ingestion & GPU job orchestrator
-├── bundle.ts                    # Inline single-file WASM/HTML compiler & iOS resource synchronizer
+│   └── bin/                     # skysolve_pnt, skybench, train_pnt, atlas CLI binaries
+├── ios/                         # Native iOS 17+ Xcode project (14-bit Bayer RAW, 100 Hz CoreMotion, LiDAR, OIDC Keychain)
+├── deploy/                      # Production systemd unit (skysolve.service) & HTTPS 443 Caddyfile
+├── oidc.ts / serve.ts           # Production OIDC 1.0 + OAuth 2.0 PKCE provider, JWKS verifier & domain daemon
+├── web/ / bundle.ts             # Offline PWA frontend & single-file WASM/iOS bundle compiler
 └── scripts/verify.ts            # Automated zero-trust WASM isolation, 16-bit RAW burst & CLI replay test suite
 ```
 
@@ -355,11 +365,12 @@ SkySolve/
 
 ## Zero-Trust Security Invariants
 
-1. **Zero Geolocation / Clock Leakage into Live PNT**: The web container enforces `Permissions-Policy: geolocation=()`, the WASM module imports zero host clock or network syscalls, and `pack::decode_live` strips any trailing `EVALTRTH` bytes before passing `.skypack` payloads to the solver (enforced continuously by [`scripts/verify.ts`](scripts/verify.ts) and unit tests).
-2. **Minimal Auditable Supply Chain**: The Rust engine compiles `--locked` with only three foundational crates (`serde`, `serde_json`, `nalgebra`), and the OIDC/OAuth 2.0 server uses Node/Bun's built-in `node:crypto` with zero third-party authentication packages.
+1. **Strict Ground-Truth & Host-Clock Isolation**: The web container enforces `Permissions-Policy: geolocation=()`, the WebAssembly binary imports zero wall-clock or network syscalls, and `pack::decode_live` strips trailing `EVALTRTH` evaluation footers before any live solver execution (verified on every build by [`scripts/verify.ts`](scripts/verify.ts)).
+2. **Hardened OAuth 2.1 / OIDC Cryptography**: Mandatory `S256` PKCE, single-use authorization code replay revocation, refresh-token family reuse revocation, `PUBLIC_ORIGIN` Host-header pinning, per-request CSP nonces, `__Host-` HTTPS cookies, and device-only iOS Keychain storage.
+3. **Minimal Auditable Dependency Graph**: The Rust core builds `--locked` with three crates (`serde`, `serde_json`, `nalgebra`), and the OIDC/HTTPS server uses built-in `node:crypto` with zero external authentication libraries.
 
 ---
 
 ## Data Provenance & Attribution
 
-Astronomical catalogues, planetary ephemerides, geomagnetic coefficients, coastline vectors, and third-party crate licenses are documented in [SOURCES.md](SOURCES.md) and [`notices/`](notices/).
+Astronomical catalogues, planetary ephemerides, geomagnetic spherical harmonics, coastline vectors, and third-party crate licenses are documented in [SOURCES.md](SOURCES.md) and [`notices/`](notices/).

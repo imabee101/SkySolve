@@ -8,7 +8,7 @@ with sync_playwright() as pw, tempfile.TemporaryDirectory() as td:
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.set_default_timeout(8000)
-    page.goto(os.getenv('SKYSOLVE_ORIGIN','http://127.0.0.1:3000/'))
+    page.goto(os.environ['SKYSOLVE_ORIGIN'])
     page.wait_for_selector('text=Import a scene atlas')
     if os.getenv('SKYSOLVE_SCREEN'):page.screenshot(path=os.getenv('SKYSOLVE_SCREEN'))
     page.locator('#scan').click()

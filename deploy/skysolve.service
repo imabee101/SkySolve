@@ -1,0 +1,34 @@
+[Unit]
+Description=SkySolve PNT, OIDC Provider & GPU Training Ingestion Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=skysolve
+Group=skysolve
+WorkingDirectory=/opt/skysolve
+RuntimeDirectory=skysolve
+RuntimeDirectoryMode=0750
+StateDirectory=skysolve
+StateDirectoryMode=0700
+
+Environment=PUBLIC_ORIGIN=https://pnt.example.com
+Environment=TRUST_PROXY=true
+Environment=UNIX_SOCKET=/run/skysolve/skysolve.sock
+Environment=SKYSOLVE_DATA_DIR=/var/lib/skysolve
+Environment=SKYSOLVE_PNT_BIN=/opt/skysolve/target/release/skysolve_pnt
+Environment=SKYSOLVE_TRAIN_BIN=/opt/skysolve/target/release/train_pnt
+
+ExecStart=/usr/local/bin/bun /opt/skysolve/serve.ts
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/skysolve /run/skysolve /opt/skysolve/data
+
+[Install]
+WantedBy=multi-user.target

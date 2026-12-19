@@ -450,7 +450,8 @@ function startRetrainJob(triggeredBy: string, subject: string): TrainingJobRecor
 // ---------------------------------------------------------------------------
 // HTTP / HTTPS Production Server
 // ---------------------------------------------------------------------------
-const { PORT, HOST, CERT, KEY } = process.env;
+const { PORT, HOST, CERT, KEY, UNIX_SOCKET } = process.env;
+const trustProxy = process.env.TRUST_PROXY === "true";
 const staticPaths = new Set([
   "index.html",
   "sw.js",
@@ -464,18 +465,32 @@ if (!oidc.isExternalMode() && !oidc.hasConfiguredUsers()) {
   });
 }
 
-const server = Bun.serve({
-  port: Number(PORT || 3000),
-  hostname: HOST || "0.0.0.0",
-  maxRequestBodySize: 134_217_728, // 128 MB for 14-bit Bayer RAW bursts & lossless 12MP DNGs
-  tls: CERT && KEY ? { cert: Bun.file(CERT), key: Bun.file(KEY) } : undefined,
-  async fetch(req, srv) {
-    const url = new URL(req.url);
-    const path = url.pathname;
-    const publicOrigin = oidc.resolvePublicOrigin(req);
-    const isHttps = publicOrigin.startsWith("https://");
-    const cors = buildCorsHeaders(req, publicOrigin);
-    const clientIp = srv.requestIP(req)?.address ?? "local";
+if (UNIX_SOCKET && existsSync(UNIX_SOCKET)) {
+  try {
+    unlinkSync(UNIX_SOCKET);
+  } catch {}
+}
+
+function resolveClientIp(req: Request, srv: { requestIP(req: Request): { address: string } | null }): string {
+  if (trustProxy) {
+    const realIp = req.headers.get("x-real-ip")?.trim();
+    if (realIp) return realIp;
+    const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    if (xff) return xff;
+  }
+  return srv.requestIP(req)?.address ?? "unix";
+}
+
+async function handleHttpRequest(
+  req: Request,
+  srv: { requestIP(req: Request): { address: string } | null },
+): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname;
+  const publicOrigin = oidc.resolvePublicOrigin(req);
+  const isHttps = publicOrigin.startsWith("https://");
+  const cors = buildCorsHeaders(req, publicOrigin);
+  const clientIp = resolveClientIp(req, srv);
 
     // 1. Liveness / Readiness Health Probe
     if (path === "/healthz" && req.method === "GET") {
@@ -885,11 +900,35 @@ const server = Bun.serve({
         "max-age=31536000; includeSubDomains";
     }
     return new Response(Bun.file("dist/" + name), { headers });
-  },
-});
+}
+
+const server = UNIX_SOCKET
+  ? Bun.serve({
+      unix: UNIX_SOCKET,
+      maxRequestBodySize: 134_217_728,
+      fetch(req, srv) {
+        return handleHttpRequest(req, srv);
+      },
+    })
+  : Bun.serve({
+      port: Number(PORT || (CERT && KEY ? 443 : 8080)),
+      hostname: HOST || "0.0.0.0",
+      maxRequestBodySize: 134_217_728,
+      tls:
+        CERT && KEY ? { cert: Bun.file(CERT), key: Bun.file(KEY) } : undefined,
+      fetch(req, srv) {
+        return handleHttpRequest(req, srv);
+      },
+    });
+
+if (UNIX_SOCKET) {
+  try {
+    chmodSync(UNIX_SOCKET, 0o660);
+  } catch {}
+}
 
 logStructured("info", "server_listening", {
-  bind: server.url.href,
+  bind: UNIX_SOCKET ? `unix:${UNIX_SOCKET}` : server.url.href,
   public_origin: process.env.PUBLIC_ORIGIN || null,
   oidc_mode: oidc.isExternalMode() ? "external" : "builtin",
   data_dir: DATA_DIR,
