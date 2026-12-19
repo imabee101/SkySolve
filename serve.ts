@@ -608,7 +608,15 @@ async function handleHttpRequest(
 
     // 2. OpenID Connect 1.0 & OAuth 2.0 PKCE Endpoints
     const oidcResp = await oidc.handleOidcEndpoint(req, cors, clientIp);
-    if (oidcResp) return oidcResp;
+    if (oidcResp) {
+      logStructured("info", "oidc_request", {
+        ip: clientIp,
+        method: req.method,
+        path,
+        status: oidcResp.status,
+      });
+      return oidcResp;
+    }
 
     // 3. Domain API Endpoints (`/api/*`)
     if (path.startsWith("/api/")) {
@@ -618,12 +626,17 @@ async function handleHttpRequest(
 
       // Public domain OIDC discovery bootstrap (allows iOS client to configure from domain alone)
       if (path === "/api/auth/config" && req.method === "GET") {
+        logStructured("info", "auth_config_bootstrap", { ip: clientIp });
         return jsonResp(oidc.getPublicAuthBootstrap(req), 200, isHttps, cors);
       }
 
       if (path === "/api/status" && req.method === "GET") {
         const auth = await oidc.authorizeApi(req, undefined, cors);
         if (!auth.ok) return auth.response;
+        logStructured("info", "api_status_connected", {
+          ip: clientIp,
+          user: auth.principal.username,
+        });
 
         const stats = listCaptures();
         const latestJob = activeJobId
