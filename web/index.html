@@ -1,9 +1,9 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#d6edf5"><meta name="apple-mobile-web-app-capable" content="yes">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; object-src 'none'">
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon.svg"><title>SkySolve</title><style>/*STYLE*/</style></head>
 <body><canvas id="map" aria-label="Offline map. Drag to browse."></canvas>
-<header class="glass"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 40 40"><circle fill="#1868ed" cx="20" cy="20" r="20"/><path d="M24 6 28 32 19 24 9 27Z" fill="white"/></svg><b>SkySolve</b><i aria-hidden="true"></i><small id="netBadge">Offline PNT</small></header>
+<header class="glass"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 40 40"><circle fill="#1868ed" cx="20" cy="20" r="20"/><path d="M24 6 28 32 19 24 9 27Z" fill="white"/></svg><b>SkySolve</b><i id="netDot" aria-hidden="true"></i><small id="netBadge">Offline PNT</small><div id="hdrAuth" class="hdr-auth"><button type="button" id="hdrSignIn" class="pill-btn">Sign In</button><button type="button" id="hdrDash" class="pill-btn subtle">Science Lab</button></div></header>
 <aside class="glass" aria-label="Map controls"><button type="button" id="north" aria-label="World view"><svg aria-hidden="true" width="26" height="30" viewBox="0 0 26 30"><path d="m13 2 7 13H6Z" fill="#fa5554"/><path d="m13 28 7-13H6Z" fill="#6f8798"/></svg></button><button type="button" aria-label="Zoom in" id="plus">+</button><button type="button" aria-label="Zoom out" id="minus">−</button><button type="button" id="follow" aria-label="Recenter on fix"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24"><path d="M2 11 22 2 13 22 10 14Z" fill="currentColor"/></svg></button></aside>
 <main><section class="glass" id="dock" aria-label="Positioning and Timing">
 <div class="grab" aria-hidden="true"></div>
@@ -13,25 +13,188 @@
 <div id="loc"><button type="button" class="primary" id="scan">Locate me</button>
 <details id="nmeaBox" class="nmea-box"><summary>GNSS / NMEA-0183 live stream</summary><pre role="region" aria-label="NMEA-0183 sentences" tabindex="0"><code id="nmeaOut">$GPRMC,,V,,,,,,,,,,N*53</code></pre><button type="button" id="copyNmea">Copy NMEA sentences</button></details></div>
 <div id="utc" hidden><label for="day">Approximate UTC day <input id="day" type="date" min="2024-01-02" max="2032-12-30"></label><label for="useDay"><input type="checkbox" id="useDay"> Narrow search to selected UTC day</label>
-<p id="accuracy">A live multi-frame sky burst (stars, Moon, daytime Sun, or overcast sky dome) estimates UTC and position. The device clock is unverified.</p><button type="button" class="primary" id="sky">Observe the sky</button><button type="button" id="reset">Clear UTC &amp; PNT state</button></div>
+<p id="accuracy">A silent multi-frame sky stream (stars, Moon, daytime Sun, or overcast sky dome) estimates UTC and position. The device clock is unverified.</p><button type="button" class="primary" id="sky">Observe the sky</button><button type="button" id="reset">Clear UTC &amp; PNT state</button></div>
 <div id="data" hidden>
 <div class="row"><div><b>Scene atlas</b><p id="atlas">No coverage installed</p></div><button type="button" id="load">Import</button></div>
 <div class="row"><div><b>Street map</b><p id="streets">Local .osm XML</p></div><button type="button" id="osm">Import</button></div>
-<div class="stack-btns"><button type="button" class="primary" id="collect">Collect survey</button><button type="button" class="secondary-btn" id="fieldRec">Record iPhone 15 Pro field test (.skypack)</button></div>
+<div class="stack-btns"><button type="button" class="primary" id="collect">Collect survey</button><button type="button" class="secondary-btn" id="fieldRec">Silent Auto-Walk Stream (Zero Labels)</button></div>
 <div class="row"><button type="button" id="inspect">Inspect sky file</button><button type="button" id="clear">Clear maps</button></div>
-<details><summary>Sources and limits</summary><p>All-weather hybrid PNT engine: gyro-warped raw/linear burst stacking, phase-invariant lunar limb, CIE-Perez + SkyDomeNet overcast radiance, WMM-2025 geomagnetism, 15-state ES-EKF + VIO, and zero-trust Kalman disciplined clock. Cold-start opaque overcast without prior clock lock yields exact latitude &amp; solar time plus coarse geomagnetic longitude.</p><p>Natural Earth · © OpenStreetMap contributors (ODbL) for imported OSM data. HYG v3.8, David Nash, CC BY-SA 2.5. JPL DE421 &amp; NOAA WMM-2025. See SOURCES.md.</p></details>
+<details><summary>Sources and limits</summary><p>All-weather hybrid PNT engine: silent dual-camera linear radiometry, gyro-warped burst stacking, phase-invariant lunar limb, CIE-Perez + SkyDomeNet overcast radiance, WMM-2025 geomagnetism, 15-state ES-EKF + Google-VPS style VIO, and zero-trust Kalman disciplined clock.</p><p>Natural Earth · © OpenStreetMap contributors (ODbL) for imported OSM data. HYG v3.8, David Nash, CC BY-SA 2.5. JPL DE421 &amp; NOAA WMM-2025. See SOURCES.md.</p></details>
 </div>
-<nav aria-label="Primary sections"><button type="button" class="on" data-tab="loc"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5 9 3 15 5 21 3V19L15 21 9 19 3 21ZM9 3V19M15 5V21"/></svg>Map</button><button type="button" data-tab="utc"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7V12L16 14"/></svg>Time</button><button type="button" data-tab="data"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12 12 17 22 12M2 17 12 22 22 17"/></svg>Data</button></nav></section></main>
-<dialog id="modal"><div class="top"><h2 id="title"></h2><button type="button" id="close" aria-label="Close">×</button></div>
+<nav aria-label="Primary sections"><button type="button" class="on" data-tab="loc"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5 9 3 15 5 21 3V19L15 21 9 19 3 21ZM9 3V19M15 5V21"/></svg>Map</button><button type="button" data-tab="utc"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7V12L16 14"/></svg>Time</button><button type="button" data-tab="data"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12 12 17 22 12M2 17 12 22 22 17"/></svg>Data</button><button type="button" id="cloudNavBtn"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19H20M8 15l3-4 3 2 5-6"/></svg>Science</button></nav></section></main>
+<dialog id="modal" aria-labelledby="title"><div class="top"><h2 id="title"></h2><button type="button" id="close" aria-label="Close">×</button></div>
 <p id="guide"></p><video autoplay muted playsinline hidden id="video" width="640" height="480"></video><canvas id="view" hidden width="640" height="480"></canvas>
 <div id="opticsBox" hidden>
-<label for="lensPreset">Optics preset <select id="lensPreset"><option value="iphone15pro_1x">iPhone 15 Pro · 1× Main (24mm · 68.8°)</option><option value="iphone15pro_0.5x">iPhone 15 Pro · 0.5× Ultra-Wide (13mm · 108.6°)</option><option value="iphone15pro_2x">iPhone 15 Pro · 2× Crop (48mm · 37.6°)</option><option value="iphone15pro_3x">iPhone 15 Pro · 3× Tele (77mm · 26.4°)</option><option value="custom" selected>Custom HFOV</option></select></label>
-<label id="fovLabel" for="fov">Horizontal field of view <input type="number" step="0.1" min="18" max="125" id="fov" value="68.8">°</label>
-</div>
-<div id="fieldOpts" hidden>
-<label for="weatherTag">Weather condition <select id="weatherTag"><option value="heavy_overcast">Heavy overcast</option><option value="thin_cloud">Thin / broken clouds</option><option value="clear_day">Clear daytime</option><option value="twilight">Civil / nautical twilight</option><option value="night_sky">Night sky</option><option value="rain_fog">Rain / fog</option><option value="indoor_walk">Indoor / urban walk</option></select></label>
-<label for="evalNotes">Eval truth (optional: lat,lon or notes — isolated from solver) <input type="text" id="evalNotes" placeholder="e.g. 40.7128,-74.0060 rooftop overcast"></label>
+<label for="lensPreset">Optics <select id="lensPreset"><option value="iphone15pro_0.5x" selected>Auto Wide / Ultra-Wide (108.6°)</option><option value="iphone15pro_1x">1× Main (68.8°)</option><option value="custom">Custom HFOV</option></select></label>
+<label id="fovLabel" for="fov">Horizontal FOV <input type="number" step="0.1" min="18" max="125" id="fov" value="108.6">°</label>
 </div>
 <p id="result" role="status"></p>
 <button type="button" id="shoot" class="primary">Capture</button><button type="button" id="save" hidden>Save</button></dialog>
-<input hidden type="file" id="file"><script id="wasm" type="application/octet-stream">/*ENGINE*/</script><script id="land" type="application/json">/*LAND*/</script><script>/*APP*/</script></body></html>
+
+<dialog id="cloudModal" class="sci-dialog" closedby="any" aria-labelledby="cloudTitle">
+  <div class="sci-hdr">
+    <div>
+      <small class="sci-kicker">SKYSOLVE MISSION CONTROL · ZERO-TRUST ALL-WEATHER PNT OBSERVATORY</small>
+      <h1 id="cloudTitle">Physics, Radiometry &amp; RTX 4090 Telemetry Lab</h1>
+    </div>
+    <div class="sci-hdr-right">
+      <label id="liveFollowWrap" class="live-toggle" hidden>
+        <input type="checkbox" id="liveFollowChk" checked>
+        <span>Live Follow (3s)</span>
+      </label>
+      <button type="button" id="cloudRefreshBtn" class="sci-btn" hidden>Refresh</button>
+      <button type="button" id="cloudSignOutBtn" class="sci-btn sci-danger" hidden>Sign Out</button>
+      <button type="button" id="cloudClose" class="sci-close" aria-label="Close dashboard">×</button>
+    </div>
+  </div>
+
+  <div id="cloudBanner" class="sci-banner" role="status" hidden></div>
+
+  <div id="cloudSignedOut" class="sci-gate">
+    <div class="gate-hero">
+      <h2>Sign in to visualize live dual-camera sky physics &amp; PNT accuracy</h2>
+      <p>Your iPhone 15 Pro streams silent dual-camera (0.5× Street/Horizon VIO + Front Zenith Sky Dome) 16-bit linear radiometry + 100 Hz IMU packets automatically as you walk—with zero shutter sounds and zero manual weather labels. Offline PNT solving stays unlocked without login.</p>
+      <div class="health-pills">
+        <span id="healthOidc" class="hpill">OIDC PKCE: checking…</span>
+        <span id="healthPnt" class="hpill">Blind PNT Replay: checking…</span>
+        <span id="healthGpu" class="hpill">RTX 4090 CUDA Trainer: checking…</span>
+      </div>
+      <button type="button" id="cloudSignInBtn" class="sci-cta" autofocus>Sign In with OIDC (PKCE S256)</button>
+      <div class="gate-sub">
+        <a id="caProfileLink" class="ca-link" href="/ca.mobileconfig">Install iOS / macOS AppSynergy Root CA Trust Profile (.mobileconfig)</a>
+      </div>
+    </div>
+  </div>
+
+  <div id="cloudSignedIn" class="sci-body" hidden>
+    <div class="sci-operator-strip">
+      <div class="op-left">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span>Operator <strong id="cloudUser">—</strong></span>
+        <span class="sep">·</span>
+        <span id="cloudModeBadge" class="mode-pill">Physics Validation Bench</span>
+        <small id="cloudIssuer"></small>
+      </div>
+      <div class="op-right">
+        <button type="button" id="uploadCaptureBtn" class="sci-btn sci-accent">+ Ingest .skypack / .dng</button>
+        <button type="button" id="downloadModelBtn" class="sci-btn"> perception.bin</button>
+        <button type="button" id="retrainBtn" class="sci-btn sci-gpu">Run RTX 4090 Retrain</button>
+      </div>
+    </div>
+
+    <div class="sci-kpi-grid" aria-label="Core scientific PNT metrics">
+      <article class="sci-kpi">
+        <small>POSITION ACCURACY (CEP50 / P90)</small>
+        <strong id="kpiCep">—</strong>
+        <span id="kpiCepSub">Blind zero-trust solver vs isolated GPS</span>
+      </article>
+      <article class="sci-kpi">
+        <small>SKY CLOCK LOCK (|Δt UTC|)</small>
+        <strong id="kpiUtc">—</strong>
+        <span id="kpiUtcSub">Zero-NTP celestial &amp; sky-dome timing</span>
+      </article>
+      <article class="sci-kpi">
+        <small>EKF 1σ CALIBRATION (NEES e/σ)</small>
+        <strong id="kpiNees">—</strong>
+        <span id="kpiNeesSub">Target 0.6–1.2× (covariance honesty)</span>
+      </article>
+      <article class="sci-kpi">
+        <small>THROUGH-CLOUD SUN LOCK</small>
+        <strong id="kpiDipole">—</strong>
+        <span id="kpiDipoleSub">16-bit solar dipole SNR &amp; |ΔAz☉|</span>
+      </article>
+      <article class="sci-kpi">
+        <small>RAYLEIGH / MIE SPECTRUM</small>
+        <strong id="kpiSpectrum">—</strong>
+        <span id="kpiSpectrumSub">Un-WB CMOS B/R &amp; CIE-Perez R²</span>
+      </article>
+      <article class="sci-kpi">
+        <small>GOOGLE-VPS DUAL-CAM VIO</small>
+        <strong id="kpiVio">—</strong>
+        <span id="kpiVioSub">Front zenith + Back 108.6° horizon lock</span>
+      </article>
+    </div>
+
+    <div class="inspector-bar">
+      <span class="insp-title">INSPECTING PACKET / REGIME:</span>
+      <div id="regimeChips" class="chip-row" role="group" aria-label="Inspect capture or physics regime"></div>
+    </div>
+
+    <div class="viz-grid">
+      <article class="viz-card">
+        <div class="viz-head">
+          <div>
+            <b>360° Hemispherical Sky-Dome Radiance &amp; Solar Dipole</b>
+            <small id="domeSub">Zenith center · Horizon rim · Gold = Raw Dipole · Green = True Sun</small>
+          </div>
+          <span id="domeBadge" class="viz-badge">16-BIT LINEAR</span>
+        </div>
+        <canvas id="domeCanvas" width="440" height="270" aria-label="360 degree polar sky-dome radiance plot"></canvas>
+      </article>
+
+      <article class="viz-card">
+        <div class="viz-head">
+          <div>
+            <b>16-Bit Un-White-Balanced CMOS Photon Spectrum (R/G/B)</b>
+            <small id="specSub">Separates Rayleigh clear sky (B/R &gt; 1.4) from Mie stratus clouds (B/R ≈ 1.05)</small>
+          </div>
+          <span id="specBadge" class="viz-badge">EV —</span>
+        </div>
+        <canvas id="spectrumCanvas" width="440" height="270" aria-label="16-bit RGB spectral histogram"></canvas>
+      </article>
+
+      <article class="viz-card">
+        <div class="viz-head">
+          <div>
+            <b>Zero-Trust PNT Error Convergence &amp; EKF 1σ Envelope</b>
+            <small id="convSub">Actual horizontal error vs solver predicted 1σ uncertainty across walk</small>
+          </div>
+          <span id="convBadge" class="viz-badge">CONVERGENCE</span>
+        </div>
+        <canvas id="convCanvas" width="440" height="250" aria-label="PNT error convergence and 1-sigma uncertainty plot"></canvas>
+      </article>
+
+      <article class="viz-card">
+        <div class="viz-head">
+          <div>
+            <b>Walked Trajectory &amp; Blind SkySolve Residual Vectors</b>
+            <small id="trajSub">Green = Isolated Eval GPS · Cyan = Blind SkySolve Fix · Vectors = Residual</small>
+          </div>
+          <span id="trajBadge" class="viz-badge">LOCAL ENU</span>
+        </div>
+        <canvas id="trajCanvas" width="440" height="250" aria-label="Spatial trajectory and residual vector map"></canvas>
+      </article>
+    </div>
+
+    <div class="bottom-split">
+      <div class="gpu-box">
+        <div class="viz-head">
+          <div>
+            <b>RTX 4090 CUDA PTX Fine-Tuning &amp; Regime Breakdown</b>
+            <small id="modelMetaTxt">Active weights: checking…</small>
+          </div>
+          <span id="jobBadge" class="viz-badge">IDLE</span>
+        </div>
+        <div id="regimeBreakdown" class="regime-bars"></div>
+        <pre id="jobConsole" class="sci-console" tabindex="0" role="region" aria-label="RTX 4090 CUDA PTX job output">Ready for live iPhone 15 Pro silent dual-camera stream or RTX 4090 fine-tuning pass.</pre>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="capturesCaption" class="table-wrapper">
+        <table class="captures-table">
+          <caption id="capturesCaption">Silent Dual-Cam Telemetry Stream (Click any row to inspect sky dome)</caption>
+          <thead>
+            <tr>
+              <th scope="col">Auto Regime</th>
+              <th scope="col">Dual-Cam &amp; VIO</th>
+              <th scope="col">Radiometry</th>
+              <th scope="col">Blind PNT vs GPS</th>
+              <th scope="col">Time</th>
+            </tr>
+          </thead>
+          <tbody id="capturesBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</dialog>
+<input hidden type="file" id="file"><input hidden type="file" id="cloudFile" accept=".skypack,.dng"><script id="wasm" type="application/octet-stream">/*ENGINE*/</script><script id="land" type="application/json">/*LAND*/</script><script>/*APP*/</script></body></html>

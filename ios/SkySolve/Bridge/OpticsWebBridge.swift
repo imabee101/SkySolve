@@ -88,18 +88,23 @@ final class OpticsWebBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "captureRawBurst":
             motion.start()
             let count = (params["count"] as? Int) ?? 4
-            motion.beginRecordingWindow()
-            let rawFrames = try await optics.captureRawBurst(frameCount: count, includeDngFile: false)
-            let imuWin = motion.finishRecordingWindow()
-            let (_, up, mag, pHpa) = motion.recentSamples(maxCount: 10)
+            let (_, rawUp, rawMag, pHpa) = motion.recentSamples(maxCount: 10)
+            optics.updateMotionHint(upDev: rawUp, gyroNorm: 0.1)
+            let rawFrames = try await optics.captureRawBurst(frameCount: count)
+            let (imuSlice, _, _, _) = motion.recentSamples(maxCount: 90)
             guard let first = rawFrames.first else {
-                throw NSError(domain: "SkySolve", code: 21, userInfo: [NSLocalizedDescriptionKey: "Empty RAW burst"])
+                throw NSError(domain: "SkySolve", code: 21, userInfo: [NSLocalizedDescriptionKey: "Empty silent sky burst"])
             }
+
+            let isFront = (first.source == .frontTrueDepth)
+            let alignedImu = isFront ? SkyPackEncoder.rotateFrontImu(imuSlice) : imuSlice
+            let up = (isFront && rawUp.count == 3) ? [-rawUp[0], rawUp[1], -rawUp[2]] : rawUp
+            let mag = (isFront && rawMag?.count == 3) ? [-rawMag![0], rawMag![1], -rawMag![2]] : rawMag
 
             var combined = Data(capacity: rawFrames.reduce(0) { $0 + $1.bayerU16LE.count })
             for f in rawFrames { combined.append(f.bayerU16LE) }
 
-            let imuJson = try JSONEncoder().encode(imuWin)
+            let imuJson = try JSONEncoder().encode(alignedImu)
             let imuArr = (try? JSONSerialization.jsonObject(with: imuJson)) ?? []
             let fmtObj: Any = first.cfaPattern == "gray16" ? "linear_gray16" : ["bayer16": first.cfaPattern]
 

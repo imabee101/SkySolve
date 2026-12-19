@@ -57,6 +57,7 @@ final class TrainingApiClient: ObservableObject {
         let saved_file: String?
         let bytes: Int?
         let captures_count: Int?
+        let auto_regime: String?
         let blind_eval: BlindEval?
         let error: String?
         let error_description: String?
@@ -86,9 +87,12 @@ final class TrainingApiClient: ObservableObject {
     @Published var serverTrainingActive = false
     @Published var pendingQueueCount = 0
     @Published var isUploading = false
-    @Published var lastFeedback = "Enter your SkySolve domain and sign in with OIDC"
+    @Published var lastFeedback = "Tap Sign In to start silent dual-camera auto-collection"
     @Published var lastTrainLog: String?
     @Published var latestModelSha256: String?
+    @Published var lastBlindErrorM: Double?
+    @Published var errorHistoryM: [Double] = []
+    @Published var lastAutoRegime: String = "heavy_overcast"
 
     private let pendingDir: URL = {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -218,28 +222,45 @@ final class TrainingApiClient: ObservableObject {
         }
     }
 
-    func uploadSkyPack(skypack: Data, dng: Data?, weatherTag: String) async {
+    func uploadSkyPack(
+        skypack: Data,
+        dng: Data? = nil,
+        weatherTag: String = "auto",
+        telemetry: OpticsCaptureEngine.LiveScienceTelemetry? = nil
+    ) async {
         isUploading = true
         defer { isUploading = false }
 
         let digest = Self.sha256Hex(skypack)
+        let resolvedTag = telemetry?.auto_regime ?? weatherTag
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let archiveName = "\(weatherTag)-\(digest.prefix(20)).skypack"
+        let archiveName = "\(resolvedTag)-\(digest.prefix(20)).skypack"
         try? skypack.write(to: docs.appendingPathComponent(archiveName), options: .atomic)
+
+        let telB64Url: String? = {
+            guard let telemetry, let raw = try? JSONEncoder().encode(telemetry) else { return nil }
+            return raw.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }()
 
         do {
             let (data, http) = try await performAuthenticated {
                 var req = URLRequest(url: try endpoint("/api/training/skypack"))
                 req.httpMethod = "POST"
-                req.timeoutInterval = 60
-                req.setValue(weatherTag, forHTTPHeaderField: "X-SkySolve-Weather")
+                req.timeoutInterval = 45
+                req.setValue(resolvedTag, forHTTPHeaderField: "X-SkySolve-Weather")
                 req.setValue(digest, forHTTPHeaderField: "X-SkySolve-Content-SHA256")
                 req.setValue(digest, forHTTPHeaderField: "Idempotency-Key")
+                if let telB64Url {
+                    req.setValue(telB64Url, forHTTPHeaderField: "X-SkySolve-Telemetry")
+                }
 
                 if let dng {
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     let body: [String: Any] = [
-                        "weather": weatherTag,
+                        "weather": resolvedTag,
                         "skypack_b64": skypack.base64EncodedString(),
                         "dng_b64": dng.base64EncodedString(),
                     ]
@@ -259,20 +280,30 @@ final class TrainingApiClient: ObservableObject {
             let up = try JSONDecoder().decode(UploadResponse.self, from: data)
             connected = up.ok
             serverCapturesCount = up.captures_count ?? (serverCapturesCount + 1)
+            if let reg = up.auto_regime {
+                lastAutoRegime = reg
+            } else if let reg = telemetry?.auto_regime {
+                lastAutoRegime = reg
+            }
 
             if let ev = up.blind_eval, let errM = ev.eval_error_m {
+                lastBlindErrorM = errM
+                errorHistoryM.append(errM)
+                if errorHistoryM.count > 24 {
+                    errorHistoryM.removeFirst(errorHistoryM.count - 24)
+                }
                 let errTxt = errM >= 1000 ? String(format: "%.2f km", errM / 1000.0) : String(format: "%.0f m", errM)
-                lastFeedback = "Ingested #\(serverCapturesCount) · Blind solver vs GPS: \(errTxt)"
+                lastFeedback = "#\(serverCapturesCount) · \(OpticsCaptureEngine.friendlyRegimeTitle(lastAutoRegime)) · Δ \(errTxt)"
             } else if let ev = up.blind_eval, ev.has_global_fix == true {
-                lastFeedback = "Ingested #\(serverCapturesCount) · Blind fix (\(ev.source ?? "sky"))"
+                lastFeedback = "#\(serverCapturesCount) · Blind fix (\(ev.source ?? "sky"))"
             } else {
-                lastFeedback = "Ingested #\(serverCapturesCount) (\(skypack.count / 1024) KB, SHA-256 verified)"
+                lastFeedback = "#\(serverCapturesCount) streamed silently (\(skypack.count / 1024) KB)"
             }
         } catch {
             let qFile = pendingDir.appendingPathComponent(archiveName)
             try? skypack.write(to: qFile, options: .atomic)
             refreshPendingCount()
-            lastFeedback = "Queued offline (\(pendingQueueCount) pending): \(error.localizedDescription)"
+            lastFeedback = "Queued offline (\(pendingQueueCount) pending)"
         }
     }
 

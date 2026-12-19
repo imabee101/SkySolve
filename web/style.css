@@ -38,7 +38,9 @@ button:disabled {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-pre:focus-visible {
+pre:focus-visible,
+a:focus-visible,
+.table-wrapper:focus-visible {
   outline: 3px solid #2893ff;
 }
 #map {
@@ -71,11 +73,12 @@ aside {
 header {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   left: 16px;
-  padding: 9px 16px 9px 9px;
+  max-width: calc(100vw - 92px);
+  padding: 7px 10px 7px 8px;
   border-radius: 40px;
-  font-size: 19px;
+  font-size: 18px;
   letter-spacing: -0.6px;
 }
 header i {
@@ -83,7 +86,43 @@ header i {
   width: 7px;
   height: 7px;
   border-radius: 100%;
-  margin-left: 8px;
+  margin-left: 3px;
+  flex-shrink: 0;
+}
+header small {
+  white-space: nowrap;
+}
+.hdr-auth {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+}
+.pill-btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  white-space: nowrap;
+  background: linear-gradient(#227cff, #1061e3);
+  color: #fff;
+  box-shadow: 0 2px 8px #146ad630;
+}
+.pill-btn.subtle {
+  background: #0d1f33;
+  color: #7ee7ff;
+  box-shadow: none;
+  display: none;
+}
+.pill-btn.authed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #0d1f33;
+  color: #6df2c6;
+  border: 1px solid #1e4b68;
 }
 small {
   display: block;
@@ -112,7 +151,7 @@ aside button + button {
 section {
   bottom: calc(12px + env(safe-area-inset-bottom));
   left: 12px;
-  width: min(426px, 100% - 24px);
+  width: min(432px, 100% - 24px);
   padding: 10px 18px 9px;
   border-radius: 31px;
   max-height: 78dvh;
@@ -217,24 +256,26 @@ nav {
   margin-top: 10px;
   border-top: 1px solid #536c8c20;
   padding-top: 7px;
+  gap: 4px;
 }
 nav button {
-  width: 33%;
+  flex: 1 1 0;
   display: flex;
-  gap: 6px;
+  gap: 5px;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
-  padding: 8px;
+  font-size: 12.5px;
+  padding: 8px 5px;
   color: #5b7186;
 }
 nav svg {
   stroke: currentColor;
   stroke-width: 1.8;
   stroke-linejoin: round;
-  width: 20px;
-  height: 20px;
+  width: 19px;
+  height: 19px;
   fill: none;
+  flex-shrink: 0;
 }
 .on {
   color: #1465db;
@@ -260,8 +301,14 @@ dialog {
   width: 100%;
   background: #f9fdffed;
 }
+dialog:modal {
+  overscroll-behavior: contain;
+}
 dialog::backdrop {
-  background: #0c253d59;
+  background: #05111ea8;
+  backdrop-filter: blur(5px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 #close {
   background: #527ba111;
@@ -301,9 +348,6 @@ input[type="checkbox"] {
   width: auto;
   padding: 0;
 }
-#evalNotes {
-  width: 100%;
-}
 #fov {
   width: 82px;
 }
@@ -315,9 +359,537 @@ summary {
   color: #416395;
   font-weight: 550;
 }
+
+/* =========================================================================
+   Aerospace Dark-Glass Science, Radiometry & RTX 4090 Observatory Dialog
+   ========================================================================= */
+dialog.sci-dialog {
+  max-width: min(1180px, 96vw);
+  max-height: 94dvh;
+  padding: 20px 22px 22px;
+  border-radius: 26px;
+  background: linear-gradient(165deg, #071320fa, #0b1b2dfa);
+  border: 1px solid #1e3a56;
+  color: #e9f4ff;
+  box-shadow:
+    0 24px 64px #00000080,
+    inset 0 1px 0 #3865924d;
+  overflow-y: auto;
+}
+.sci-dialog small {
+  color: #88a8c7;
+}
+.sci-dialog p {
+  color: #abc5de;
+}
+.sci-hdr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid #19324b;
+  margin-bottom: 13px;
+}
+.sci-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+  color: #4ad8ff !important;
+  margin-bottom: 4px;
+}
+.sci-hdr h1 {
+  font-size: 21px;
+  color: #f4faff;
+  letter-spacing: -0.4px;
+}
+.sci-hdr-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.live-toggle {
+  margin: 0;
+  padding: 6px 11px;
+  border-radius: 99px;
+  background: #0f273e;
+  border: 1px solid #20496e;
+  color: #7bf1c8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sci-btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 11px;
+  font-size: 12.5px;
+  font-weight: 700;
+  background: #122940;
+  border: 1px solid #23496d;
+  color: #cce7ff;
+}
+.sci-btn:hover {
+  background: #183654;
+}
+.sci-accent {
+  background: #0d3a5c;
+  border-color: #2678b5;
+  color: #6ce3ff;
+}
+.sci-gpu {
+  background: linear-gradient(135deg, #1b64f2, #0d9488);
+  border-color: #38bdf8;
+  color: #fff;
+}
+.sci-danger {
+  color: #ff9fa4;
+  border-color: #5b2830;
+}
+.sci-close {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 99px;
+  font-size: 23px;
+  background: #142a40;
+  color: #b7d3ec;
+}
+.sci-banner {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #102c47;
+  border: 1px solid #265a8a;
+  color: #bfe3ff;
+}
+.sci-banner.err {
+  background: #3a141b;
+  border-color: #842b38;
+  color: #ffb8c0;
+}
+.sci-banner.ok {
+  background: #0d3328;
+  border-color: #1e785c;
+  color: #8ef5cf;
+}
+
+/* Sign-In Gate */
+.sci-gate {
+  padding: 18px 6px 10px;
+}
+.gate-hero {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 24px;
+  border-radius: 22px;
+  background: #0d2034;
+  border: 1px solid #204264;
+  text-align: center;
+}
+.gate-hero h2 {
+  font-size: 20px;
+  color: #f3f9ff;
+  margin-bottom: 10px;
+}
+.health-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 16px 0 18px;
+}
+.hpill {
+  padding: 5px 11px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 650;
+  background: #142c44;
+  border: 1px solid #24486c;
+  color: #9ab9d6;
+}
+.hpill.ready {
+  background: #0c352a;
+  border-color: #1f745a;
+  color: #79f2c4;
+}
+.sci-cta {
+  width: 100%;
+  max-width: 340px;
+  padding: 13px 18px;
+  border-radius: 14px;
+  font-size: 15.5px;
+  font-weight: 750;
+  background: linear-gradient(135deg, #2185ff, #0ea5e9);
+  color: #fff;
+  box-shadow: 0 8px 24px #0ea5e940;
+}
+.gate-sub {
+  margin-top: 14px;
+}
+.ca-link {
+  color: #66d9ff;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.ca-link:hover {
+  text-decoration: underline;
+}
+
+/* Operator & KPI Strip */
+.sci-operator-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: #0d2136;
+  border: 1px solid #1c3c5c;
+  margin-bottom: 12px;
+}
+.op-left,
+.op-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.pulse-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 99px;
+  background: #22e5a3;
+  box-shadow: 0 0 0 3px #22e5a32e;
+}
+.sep {
+  color: #4b6c8c;
+}
+.mode-pill {
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: #133553;
+  color: #6ee7ff;
+  border: 1px solid #256192;
+}
+.mode-pill.live {
+  background: #0d3a2c;
+  color: #6ff5c5;
+  border-color: #1f8765;
+}
+
+.sci-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 9px;
+  margin-bottom: 12px;
+}
+.sci-kpi {
+  padding: 11px 13px;
+  border-radius: 15px;
+  background: #0c1f33;
+  border: 1px solid #1b3957;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sci-kpi small {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  color: #63b3ed !important;
+}
+.sci-kpi strong {
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  color: #f4faff;
+  letter-spacing: -0.4px;
+}
+.sci-kpi span {
+  font-size: 11.5px;
+  color: #88a8c7;
+}
+
+/* Packet / Regime Inspector Chips */
+.inspector-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.insp-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #7da2c6;
+}
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.reg-chip {
+  min-height: 30px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 650;
+  background: #10253b;
+  border: 1px solid #204263;
+  color: #a9c7e4;
+}
+.reg-chip.active {
+  background: #14436b;
+  border-color: #4ad8ff;
+  color: #fff;
+  box-shadow: 0 0 12px #38bdf833;
+}
+
+/* 2x2 Scientific Canvas Grid */
+.viz-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 11px;
+  margin-bottom: 12px;
+}
+.viz-card,
+.gpu-box {
+  padding: 12px 14px;
+  border-radius: 17px;
+  background: #0b1c2e;
+  border: 1px solid #1b3856;
+}
+.viz-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.viz-head b {
+  font-size: 13.5px;
+  color: #eef7ff;
+}
+.viz-badge {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 99px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #122e49;
+  color: #6ce3ff;
+  border: 1px solid #24537d;
+}
+.viz-card canvas {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 12px;
+  background: #06101b;
+  border: 1px solid #142b42;
+}
+
+/* Bottom Split: GPU Console + Responsive Stream Table */
+.bottom-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 11px;
+}
+.regime-bars {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 10px;
+}
+.rbar-row {
+  display: grid;
+  grid-template-columns: 125px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.8px;
+}
+.rbar-track {
+  height: 8px;
+  border-radius: 99px;
+  background: #12283e;
+  overflow: hidden;
+}
+.rbar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #22d3ee, #34d399);
+}
+.sci-console {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 150px;
+  overflow: auto;
+  border-radius: 12px;
+  background: #050d16;
+  border: 1px solid #162e47;
+  color: #9be2ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.2px;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Responsive Data Table (Modern Web Guidance `responsive-table` compliant) */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: 295px;
+  container-type: inline-size;
+  border-radius: 17px;
+  border: 1px solid #1b3856;
+  background: #0b1c2e;
+}
+.captures-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.2px;
+  color: #d9ecff;
+  --label-2: "Dual-Cam & VIO";
+  --label-3: "Radiometry";
+  --label-4: "Blind PNT vs GPS";
+  --label-5: "Time";
+}
+.captures-table caption {
+  text-align: left;
+  padding: 10px 13px 8px;
+  font-weight: 700;
+  font-size: 12.8px;
+  color: #eef7ff;
+  background: #0e2339;
+  border-bottom: 1px solid #1b3856;
+}
+.captures-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+.captures-table thead th {
+  text-align: left;
+  padding: 8px 10px;
+  background: #102942;
+  color: #7fb3df;
+  font-size: 11px;
+  font-weight: 750;
+  border-bottom: 1px solid #1d3c5c;
+  white-space: nowrap;
+}
+.captures-table tbody tr {
+  cursor: pointer;
+}
+.captures-table tbody tr:hover th,
+.captures-table tbody tr:hover td {
+  background: #122d48;
+}
+.captures-table tbody tr.selected th,
+.captures-table tbody tr.selected td {
+  background: #15395b;
+}
+.captures-table tbody th,
+.captures-table tbody td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #142b43;
+  vertical-align: top;
+  text-align: left;
+}
+.captures-table tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: #0b1c2e;
+  font-weight: 650;
+  color: #f0f8ff;
+}
+.tag-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 10.8px;
+  font-weight: 700;
+  background: #153554;
+  color: #7dd3fc;
+}
+.tag-pill.fix-ok {
+  background: #0d3b2e;
+  color: #6ee7b7;
+}
+.tag-pill.fix-warn {
+  background: #3d2a0d;
+  color: #fcd34d;
+}
+@container (width < 520px) {
+  .captures-table,
+  .captures-table thead,
+  .captures-table tbody,
+  .captures-table tr,
+  .captures-table th,
+  .captures-table td {
+    display: block;
+  }
+  .captures-table thead {
+    display: none;
+  }
+  .captures-table tbody tr {
+    margin: 8px;
+    border: 1px solid #1f3f60;
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .captures-table tbody th {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: #102840;
+  }
+  .captures-table td:nth-child(2)::before {
+    content: var(--label-2) ": ";
+    font-weight: 700;
+    color: #7da5cc;
+  }
+  .captures-table td:nth-child(3)::before {
+    content: var(--label-3) ": ";
+    font-weight: 700;
+    color: #7da5cc;
+  }
+  .captures-table td:nth-child(4)::before {
+    content: var(--label-4) ": ";
+    font-weight: 700;
+    color: #7da5cc;
+  }
+  .captures-table td:nth-child(5)::before {
+    content: var(--label-5) ": ";
+    font-weight: 700;
+    color: #7da5cc;
+  }
+}
+
+@media (min-width: 560px) {
+  .pill-btn.subtle {
+    display: inline-flex;
+    align-items: center;
+  }
+}
 @media (min-width: 740px) {
   header {
     left: 26px;
+    padding: 8px 14px 8px 9px;
+    font-size: 19px;
   }
   aside {
     right: 26px;

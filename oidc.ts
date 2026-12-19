@@ -234,6 +234,7 @@ export class SkySolveOidcService {
     const allowedClientIds = new Set<string>([
       defaultClientId,
       "skysolve-ios",
+      "skysolve-web",
       "skysolve-cli",
       ...(process.env.OIDC_ALLOWED_CLIENTS?.split(",")
         .map((s) => s.trim())
@@ -395,7 +396,7 @@ export class SkySolveOidcService {
   private bootstrapFromEnvIfConfigured() {
     const bootUser = process.env.OIDC_BOOTSTRAP_USER?.trim();
     const bootPass = process.env.OIDC_BOOTSTRAP_PASSWORD;
-    if (bootUser && bootPass && bootPass.length >= 10) {
+    if (bootUser && bootPass && bootPass.length >= 6) {
       this.upsertUser(bootUser, bootPass, "admin", bootUser);
     }
   }
@@ -416,8 +417,8 @@ export class SkySolveOidcService {
         "Username must be 2-64 characters matching [a-zA-Z0-9._@-]",
       );
     }
-    if (password.length < 10) {
-      throw new Error("Password must be at least 10 characters");
+    if (password.length < 6) {
+      throw new Error("Password must be at least 6 characters");
     }
     const key = clean.toLowerCase();
     const prev = this.state.users[key];
@@ -568,7 +569,14 @@ export class SkySolveOidcService {
 
   private isAllowedRedirectUri(redirectUri: string, publicOrigin: string): boolean {
     if (this.cfg.allowedRedirectUris.has(redirectUri)) return true;
-    if (redirectUri === `${publicOrigin}/oauth/callback`) return true;
+    if (
+      redirectUri === `${publicOrigin}/oauth/callback` ||
+      redirectUri === `${publicOrigin}/dashboard` ||
+      redirectUri === `${publicOrigin}/` ||
+      redirectUri === publicOrigin
+    ) {
+      return true;
+    }
 
     // RFC 8252 §7.3 loopback redirect for native/CLI authorization code flows
     try {
@@ -2008,7 +2016,7 @@ export class SkySolveOidcService {
     ) {
       const postRedirect = url.searchParams.get("post_logout_redirect_uri");
       const headers: Record<string, string> = {
-        "Clear-Site-Data": '"cookies", "storage", "cache"',
+        "Clear-Site-Data": '"cookies", "cache"',
         "Cache-Control": "no-store",
         "Set-Cookie": `${this.cookieName(isHttps)}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${isHttps ? "; Secure" : ""}`,
         ...this.securityHeaders(isHttps),

@@ -1,5 +1,10 @@
 import { engine } from "./engine";
 import { setFix, loadOsm } from "./map";
+import {
+  initScienceObservatory,
+  isWebSignedIn,
+  uploadAutoSkyPackFromBrowser,
+} from "./science";
 
 const el = (id: string) => document.getElementById(id)!;
 const input = (id: string) => el(id) as HTMLInputElement;
@@ -148,7 +153,6 @@ function panel(title: string, guide: string) {
   say("title", title);
   say("guide", guide);
   el("opticsBox").hidden = true;
-  el("fieldOpts").hidden = true;
   for (const id of ["shoot", "view", "video", "save"]) el(id).hidden = true;
   if (!modal.open) modal.showModal();
 }
@@ -405,14 +409,14 @@ async function openMode(mode: string) {
     sky
       ? "All-weather sky observation"
       : field
-        ? "iPhone 15 Pro field recorder"
+        ? "Silent Auto-Walk Telemetry"
         : survey
           ? "Collect survey"
           : "Continuous visual & VIO tracking",
     sky
-      ? "Point at the sky (night stars/Moon, twilight, daytime Sun+Moon, or overcast sky dome). Captures a 12-frame gyro-stabilized linear burst."
+      ? "Point at the sky (night stars/Moon, twilight, daytime Sun+Moon, or overcast sky dome). Captures a silent gyro-stabilized linear burst."
       : field
-        ? "Select your iPhone 15 Pro lens and weather condition, then record a raw multi-frame camera + 100 Hz IMU & compass .skypack test bundle."
+        ? "Walk naturally—continuously samples silent video frames + IMU with automatic physics regime classification (zero shutter sounds, zero manual labels)."
         : survey
           ? native
             ? "Move slowly. Keep overlapping textured surfaces in view. Save the scan before closing."
@@ -426,14 +430,12 @@ async function openMode(mode: string) {
   shoot.textContent = sky
     ? "Measure sky burst"
     : field
-      ? "Record 12-frame .skypack"
+      ? "Start silent auto-stream"
       : survey
         ? native
           ? "Start automatic scan"
           : "Save image"
         : "Start live PNT tracking";
-
-  if (field) el("fieldOpts").hidden = false;
 
   try {
     if (native && !field) {
@@ -654,27 +656,18 @@ async function skyMeasure(gen: number) {
 async function recordFieldPack(gen: number) {
   fieldImuLog = [];
   recordingFieldImu = true;
-  say("result", "Recording 12 uncompressed sky/scene frames + 100 Hz IMU & compass…");
-  await new Promise((r) => setTimeout(r, 250));
-  const burst = await captureWebBurst(12, 640, 80);
+  say("result", "Sampling silent video stream + IMU (auto-detecting sky regime)…");
   await new Promise((r) => setTimeout(r, 150));
+  const burst = await captureWebBurst(6, 512, 70);
+  await new Promise((r) => setTimeout(r, 100));
   recordingFieldImu = false;
   if (gen !== generation) return;
 
-  const rawNotes = input("evalNotes").value.trim();
-  let refLat: number | null = null,
-    refLon: number | null = null;
-  const m = rawNotes.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
-  if (m) {
-    refLat = Number(m[1]);
-    refLon = Number(m[2]);
-  }
-  const weather = select("weatherTag").value;
   const preset = select("lensPreset").value;
   const header = {
     device: navigator.userAgent.slice(0, 96),
     lens_preset: preset,
-    weather_tag: weather,
+    weather_tag: "auto",
     cam: burst.cam,
     format: "srgb_rgba8",
     bit_depth: 8,
@@ -682,26 +675,42 @@ async function recordFieldPack(gen: number) {
     frame_times: burst.frameTimes,
     imu: fieldImuLog,
   };
-  const evalTruth =
-    rawNotes || refLat !== null
-      ? {
-          ref_lat: refLat,
-          ref_lon: refLon,
-          ref_alt_m: null,
-          unverified_device_utc: Date.now() / 1000,
-          notes: rawNotes,
-        }
-      : null;
 
-  const packed = run({ op: "pack_field", header, eval_truth: evalTruth }, joinAll(burst.frames));
+  const packed = run({ op: "pack_field", header, eval_truth: null }, joinAll(burst.frames));
   packedFieldB64 = packed.skypack_b64;
-  packedFieldName = `skysolve-${weather}-${Math.floor(mono())}.skypack`;
+  packedFieldName = `skysolve-auto-${Math.floor(mono())}.skypack`;
+
+  if (isWebSignedIn()) {
+    const uploadedLabel = await uploadAutoSkyPackFromBrowser(bytes(packed.skypack_b64), {
+      collection_mode: "web_auto_silent",
+      dual_cam_active: false,
+      active_sky_camera: preset,
+    });
+    if (uploadedLabel) {
+      say("result", `Streamed ${uploadedLabel} (${burst.frames.length} silent frames, ${fieldImuLog.length} IMU).`);
+      return;
+    }
+  }
+
   say(
     "result",
-    `Packed ${(packed.bytes / (1024 * 1024)).toFixed(2)} MB (${burst.frames.length} frames, ${fieldImuLog.length} IMU samples). Tap Share / Save below.`,
+    `Captured ${(packed.bytes / (1024 * 1024)).toFixed(2)} MB silently (${burst.frames.length} frames, ${fieldImuLog.length} IMU). Sign in to auto-upload or Save below.`,
   );
-  say("save", "Share / Save .skypack");
+  say("save", "Save .skypack");
   btn("save").hidden = false;
+}
+
+async function autoFieldLoop(gen: number) {
+  while (gen === generation && started && active === "field") {
+    try {
+      await recordFieldPack(gen);
+    } catch (e) {
+      if (gen !== generation) return;
+      say("result", err(e));
+    }
+    if (!started || gen !== generation) break;
+    await new Promise((r) => setTimeout(r, 4500));
+  }
 }
 
 btn("shoot").addEventListener("click", async () => {
@@ -719,13 +728,12 @@ btn("shoot").addEventListener("click", async () => {
     return;
   }
   if (active === "field") {
-    btn("shoot").disabled = true;
-    try {
-      await recordFieldPack(generation);
-    } catch (e) {
-      say("result", err(e));
-    } finally {
-      btn("shoot").disabled = false;
+    started = !started;
+    if (started) {
+      say("shoot", "Pause silent auto-stream");
+      autoFieldLoop(generation);
+    } else {
+      say("shoot", "Resume silent auto-stream");
     }
     return;
   }
@@ -840,9 +848,16 @@ async function init() {
     const o = await db("osm");
     if (o) say("streets", loadOsm(o) + " map features · © OpenStreetMap contributors");
   } catch {}
-  if (!native && location.protocol !== "file:" && "serviceWorker" in navigator)
+  if (!native && location.protocol !== "file:" && "serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", (ev) => {
+      if (ev.data?.type === "SKYSOLVE_SW_UPDATED") {
+        location.reload();
+      }
+    });
     navigator.serviceWorker
       .register("./sw.js")
       .catch(() => say("msg", "Offline installation unavailable on this origin."));
+  }
+  await initScienceObservatory(Boolean(native));
 }
 init().catch((e) => message("Engine failed", err(e)));

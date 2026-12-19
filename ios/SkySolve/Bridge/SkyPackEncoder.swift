@@ -2,7 +2,8 @@ import Foundation
 import UIKit
 
 /// Encodes binary `SKYPACK1` bundles (100% byte-compatible with Rust `skysolve::pack`)
-/// directly from native 14-bit/16-bit Bayer RAW frames, 100 Hz CoreMotion samples,
+/// directly from silent 16-bit linear RGGB dual-camera frames, 100 Hz CoreMotion samples
+/// (automatically applying exact `SO(3)` `R_y(180°)` rigid alignment when Front TrueDepth overhead sky is active),
 /// and isolated `EVALTRTH` GPS/UTC ground-truth labels.
 enum SkyPackEncoder {
     struct EvalTruthPayload: Codable {
@@ -13,6 +14,23 @@ enum SkyPackEncoder {
         let notes: String
     }
 
+    static func rotateFrontImu(_ samples: [MotionSensorHub.ImuSample]) -> [MotionSensorHub.ImuSample] {
+        samples.map { s in
+            let a = s.accel.count == 3 ? [-s.accel[0], s.accel[1], -s.accel[2]] : s.accel
+            let g = s.gyro.count == 3 ? [-s.gyro[0], s.gyro[1], -s.gyro[2]] : s.gyro
+            let m = (s.mag_ut?.count == 3) ? [-s.mag_ut![0], s.mag_ut![1], -s.mag_ut![2]] : s.mag_ut
+            return MotionSensorHub.ImuSample(
+                mono: s.mono,
+                accel: a,
+                gyro: g,
+                mag_ut: m,
+                compass_deg: s.compass_deg,
+                pressure_hpa: s.pressure_hpa,
+                temp_c: s.temp_c
+            )
+        }
+    }
+
     static func encode(
         frames: [OpticsCaptureEngine.RawBayerFrame],
         imu: [MotionSensorHub.ImuSample],
@@ -21,15 +39,15 @@ enum SkyPackEncoder {
         evalTruth: EvalTruthPayload?
     ) throws -> Data {
         guard let first = frames.first else {
-            throw NSError(domain: "SkySolve", code: 10, userInfo: [NSLocalizedDescriptionKey: "No RAW frames to pack"])
+            throw NSError(domain: "SkySolve", code: 10, userInfo: [NSLocalizedDescriptionKey: "No frames to pack"])
         }
 
-        // Match serde `RawFormat` tagged/enum JSON representation (`"linear_gray16"` or `{"bayer16":"rggb"}`)
+        let alignedImu = (first.source == .frontTrueDepth) ? rotateFrontImu(imu) : imu
         let formatObj: Any = first.cfaPattern == "gray16"
             ? "linear_gray16"
             : ["bayer16": first.cfaPattern]
 
-        let imuDicts: [[String: Any]] = imu.map { s in
+        let imuDicts: [[String: Any]] = alignedImu.map { s in
             var d: [String: Any] = [
                 "mono": s.mono,
                 "accel": s.accel,
