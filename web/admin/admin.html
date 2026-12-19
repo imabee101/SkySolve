@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0b1220">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: blob:; form-action 'self'; base-uri 'none'; object-src 'none'">
+  <link rel="icon" href="/icon.svg">
+  <title>SkySolve · Admin &amp; Analytics Console</title>
+  <style>/*STYLE*/</style>
+</head>
+<body>
+  <!-- 1. Dedicated Admin Sign-In Gate -->
+  <section id="adminSignInGate" class="gate-screen" hidden>
+    <div class="gate-card">
+      <div class="brand-row">
+        <svg aria-hidden="true" width="28" height="28" viewBox="0 0 40 40">
+          <circle fill="#1a73e8" cx="20" cy="20" r="20"/>
+          <path d="M24 6 28 32 19 24 9 27Z" fill="#ffffff"/>
+        </svg>
+        <div>
+          <strong>SkySolve Admin Console</strong>
+          <small>Operations, Radiometry &amp; CUDA Analytics</small>
+        </div>
+      </div>
+
+      <div id="gateError" class="alert-err" role="alert" hidden></div>
+
+      <form id="adminLoginForm">
+        <div class="field">
+          <label for="adminUsername">Administrator Username</label>
+          <input
+            type="text"
+            id="adminUsername"
+            name="username"
+            autocomplete="username"
+            spellcheck="false"
+            autocorrect="off"
+            autocapitalize="none"
+            enterkeyhint="next"
+            required
+          >
+        </div>
+        <div class="field">
+          <label for="adminPassword">Password</label>
+          <div class="pw-row">
+            <input
+              type="password"
+              id="adminPassword"
+              name="password"
+              autocomplete="current-password"
+              enterkeyhint="done"
+              required
+            >
+            <button
+              type="button"
+              id="adminTogglePw"
+              class="btn-outline"
+              aria-controls="adminPassword"
+              aria-pressed="false"
+            >Show</button>
+          </div>
+        </div>
+        <button type="submit" id="adminLoginBtn" class="btn-accent full">Sign In</button>
+      </form>
+
+      <div class="gate-foot">
+        <a href="/" class="muted-link">← Return to Consumer Map</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Strict 403 Non-Admin Gate -->
+  <section id="adminForbiddenGate" class="gate-screen" hidden>
+    <div class="gate-card">
+      <h1>Administrator Access Required</h1>
+      <p id="forbiddenMsg" class="muted-copy">Your account does not hold the administrator role required to view system diagnostics, telemetry datasets, or model controls.</p>
+      <div class="row-actions">
+        <button type="button" id="forbiddenSwitchBtn" class="btn-accent">Switch Account</button>
+        <a href="/" class="btn-outline">Open Live Map</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Authenticated Admin & Analytics Console -->
+  <div id="adminShell" class="console-shell" hidden>
+    <aside class="sidebar" aria-label="Admin sections">
+      <div class="sidebar-brand">
+        <svg aria-hidden="true" width="26" height="26" viewBox="0 0 40 40">
+          <circle fill="#2563eb" cx="20" cy="20" r="20"/>
+          <path d="M24 6 28 32 19 24 9 27Z" fill="#ffffff"/>
+        </svg>
+        <div>
+          <b>SkySolve</b>
+          <small>Admin &amp; Analytics</small>
+        </div>
+      </div>
+
+      <nav class="side-nav" aria-label="Console navigation">
+        <button type="button" class="nav-item active" data-sec="analytics">Analytics Observatory</button>
+        <button type="button" class="nav-item" data-sec="captures">Captures &amp; Radiometry</button>
+        <button type="button" class="nav-item" data-sec="models">Models &amp; CUDA Training</button>
+        <button type="button" class="nav-item" data-sec="layers">Map Coverage</button>
+        <button type="button" class="nav-item" data-sec="identity">Identity &amp; Security</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="/" class="btn-outline full">Open Consumer Map ↗</a>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="sectionTitle">Analytics Observatory</h1>
+          <span id="sseStatusBadge" class="status-pill live">Live Stream</span>
+        </div>
+        <div class="topbar-right">
+          <span id="gpuQuickPill" class="status-pill">GPU: Checking…</span>
+          <button type="button" id="refreshBtn" class="btn-outline">Refresh</button>
+          <span id="adminActorLabel" class="actor-chip"></span>
+          <button type="button" id="adminSignOutBtn" class="btn-outline">Sign Out</button>
+        </div>
+      </header>
+
+      <div id="globalToast" class="toast-banner" role="status" hidden></div>
+
+      <!-- SECTION 1: Analytics Observatory -->
+      <main id="sec-analytics" class="sec-panel">
+        <div class="kpi-grid">
+          <div class="kpi-card"><small>Total Captures</small><strong id="kpiTotal">0</strong></div>
+          <div class="kpi-card"><small>Global Fix Rate</small><strong id="kpiFixRate">—</strong></div>
+          <div class="kpi-card"><small>CEP50 Horizontal</small><strong id="kpiCep50">—</strong></div>
+          <div class="kpi-card"><small>CEP90 Horizontal</small><strong id="kpiCep90">—</strong></div>
+          <div class="kpi-card"><small>Median UTC Error</small><strong id="kpiUtcErr">—</strong></div>
+          <div class="kpi-card"><small>Dataset Volume</small><strong id="kpiBytes">0 KB</strong></div>
+        </div>
+
+        <div class="charts-grid">
+          <article class="chart-card">
+            <div class="card-head">
+              <h2>Hemispherical Sky-Dome Radiance &amp; Solar Dipole</h2>
+              <small id="chart1Meta">Selected capture</small>
+            </div>
+            <canvas id="domeCanvas" width="460" height="224" aria-label="Hemispherical sky radiance plot"></canvas>
+          </article>
+
+          <article class="chart-card">
+            <div class="card-head">
+              <h2>16-Bit Linear RGB Spectral Distribution</h2>
+              <small id="chart2Meta">CMOS photon histogram</small>
+            </div>
+            <canvas id="rgbCanvas" width="460" height="224" aria-label="Linear RGB channel histogram"></canvas>
+          </article>
+
+          <article class="chart-card">
+            <div class="card-head">
+              <h2>Blind PNT Error vs. 1σ EKF Covariance</h2>
+              <small id="chart3Meta">Chronological log-meter convergence</small>
+            </div>
+            <canvas id="convCanvas" width="460" height="224" aria-label="PNT error convergence chart"></canvas>
+          </article>
+
+          <article class="chart-card">
+            <div class="card-head">
+              <h2>Geospatial Blind Fix vs. Ground-Truth Residuals</h2>
+              <small id="chart4Meta">Zero-trust EVALTRTH comparison</small>
+            </div>
+            <canvas id="geoCanvas" width="460" height="224" aria-label="Geospatial residual map"></canvas>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2 id="regimeTableHeading">Accuracy Breakdown by Operating Regime</h2>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="regimeTableHeading" class="table-wrapper">
+            <table class="data-table" style="--label-2:'Captures';--label-3:'Fix Rate';--label-4:'CEP50';--label-5:'CEP90'">
+              <thead>
+                <tr>
+                  <th>Regime</th>
+                  <th>Captures</th>
+                  <th>Fix Rate</th>
+                  <th>CEP50</th>
+                  <th>CEP90</th>
+                </tr>
+              </thead>
+              <tbody id="regimeTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </main>
+
+      <!-- SECTION 2: Captures & Radiometry -->
+      <section id="sec-captures" class="sec-panel" hidden>
+        <div class="toolbar-card">
+          <div class="filter-group">
+            <input type="search" id="captureSearch" placeholder="Filter by file, device, operator…" aria-label="Filter captures">
+            <select id="captureRegimeFilter" aria-label="Filter by weather regime">
+              <option value="all">All weather regimes</option>
+              <option value="clear_day">Clear Sky</option>
+              <option value="thin_cloud">Broken Cloud</option>
+              <option value="heavy_overcast">Heavy Overcast</option>
+              <option value="twilight">Twilight</option>
+              <option value="night_sky">Night Sky</option>
+              <option value="indoor_walk">Urban / VIO</option>
+            </select>
+          </div>
+          <div class="row-actions">
+            <input type="file" id="adminCaptureFileInput" accept=".skypack,.dng" hidden>
+            <button type="button" id="adminUploadCaptureBtn" class="btn-accent">Ingest .skypack / .dng</button>
+          </div>
+        </div>
+
+        <div class="split-layout">
+          <article class="card">
+            <div class="card-head">
+              <h2 id="capturesTableHeading">Ingested Sensor Bundles</h2>
+              <small id="capturesCountMeta">0 records</small>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="capturesTableHeading" class="table-wrapper">
+              <table class="data-table" style="--label-2:'Regime';--label-3:'Sensors';--label-4:'Blind Fix';--label-5:'Residual';--label-6:'Actions'">
+                <thead>
+                  <tr>
+                    <th>Capture Packet</th>
+                    <th>Regime</th>
+                    <th>Sensors</th>
+                    <th>Blind Fix</th>
+                    <th>Residual</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="capturesTableBody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <aside class="card inspector-card" aria-label="Capture telemetry inspector">
+            <div class="card-head">
+              <h2 id="inspTitle">Packet Inspector</h2>
+              <small id="inspSub">Select a capture row</small>
+            </div>
+            <dl id="inspMetrics" class="kv-grid"></dl>
+            <div class="nmea-block">
+              <div class="card-head compact">
+                <strong>NMEA-0183 Output</strong>
+                <button type="button" id="copyAdminNmeaBtn" class="btn-outline sm">Copy NMEA</button>
+              </div>
+              <pre id="inspNmea" class="code-box" tabindex="0">No NMEA-0183 sentences on selected packet.</pre>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- SECTION 3: Models & CUDA Training -->
+      <section id="sec-models" class="sec-panel" hidden>
+        <div class="two-col">
+          <article class="card">
+            <div class="card-head">
+              <h2>CUDA Compute Hardware</h2>
+              <span id="gpuPstateBadge" class="status-pill">—</span>
+            </div>
+            <strong id="gpuModelTitle" class="big-title">Detecting GPU…</strong>
+            <p id="gpuMetricsLine" class="muted-copy">—</p>
+            <div class="meter-track"><div id="gpuVramBar" class="meter-fill" style="width:0%"></div></div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Active Perception Weights</h2>
+              <button type="button" id="downloadActiveModelBtn" class="btn-outline sm">Download perception.bin</button>
+            </div>
+            <strong id="activeModelSha" class="big-title">—</strong>
+            <p id="activeModelMetrics" class="muted-copy">—</p>
+            <button type="button" id="triggerRetrainBtn" class="btn-accent">Run CUDA Fine-Tuning on Captures</button>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Training Job Output &amp; A/B Gate Log</h2>
+            <small id="latestJobStatus">Idle</small>
+          </div>
+          <pre id="trainingJobLog" class="code-box tall" tabindex="0">No GPU training jobs executed yet.</pre>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2 id="modelsTableHeading">Model Artifact Registry</h2>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="modelsTableHeading" class="table-wrapper">
+            <table class="data-table" style="--label-2:'Size';--label-3:'Updated';--label-4:'Status';--label-5:'Action'">
+              <thead>
+                <tr>
+                  <th>SHA-256 Digest</th>
+                  <th>Size</th>
+                  <th>Updated</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="modelsTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 4: Map Coverage (Server-Managed .osm & .atlas) -->
+      <section id="sec-layers" class="sec-panel" hidden>
+        <div class="two-col">
+          <article class="card">
+            <div class="card-head">
+              <h2>Publish OpenStreetMap Vector Coverage</h2>
+            </div>
+            <p class="muted-copy">Compiles and indexes street, building, park, and water geometry on the server. Consumer web and iOS devices automatically cache published regions in the background.</p>
+            <div class="inline-upload">
+              <input type="text" id="osmLayerName" placeholder="Region label (e.g. Downtown SF)" aria-label="OSM region label">
+              <input type="file" id="osmFileInput" accept=".osm,.xml" hidden>
+              <button type="button" id="uploadOsmBtn" class="btn-accent">Upload .osm XML</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>Publish 3D Visual Relocalization Atlas</h2>
+            </div>
+            <p class="muted-copy">Publishes calibrated LiDAR / RGB-D 3D scene packs for automatic sub-decimeter visual relocalization on consumer clients.</p>
+            <div class="inline-upload">
+              <input type="text" id="atlasLayerName" placeholder="Facility / street block label" aria-label="Atlas region label">
+              <input type="file" id="atlasFileInput" accept=".atlas,.json" hidden>
+              <button type="button" id="uploadAtlasBtn" class="btn-accent">Upload .atlas</button>
+            </div>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2 id="layersTableHeading">Published Coverage Layers</h2>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="layersTableHeading" class="table-wrapper">
+            <table class="data-table" style="--label-2:'Type';--label-3:'Geometry';--label-4:'Bounding Box';--label-5:'Uploaded';--label-6:'Action'">
+              <thead>
+                <tr>
+                  <th>Region Name</th>
+                  <th>Type</th>
+                  <th>Geometry</th>
+                  <th>Bounding Box</th>
+                  <th>Uploaded</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="layersTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- SECTION 5: Identity & Security -->
+      <section id="sec-identity" class="sec-panel" hidden>
+        <div class="two-col">
+          <article class="card">
+            <div class="card-head">
+              <h2>Provision or Update Account</h2>
+            </div>
+            <form id="upsertUserForm" class="stack-form">
+              <div class="form-grid">
+                <div>
+                  <label for="newAccountUser">Username</label>
+                  <input type="text" id="newAccountUser" autocomplete="off" spellcheck="false" required>
+                </div>
+                <div>
+                  <label for="newAccountPass">Password (6+ chars)</label>
+                  <input type="password" id="newAccountPass" autocomplete="new-password" required>
+                </div>
+                <div>
+                  <label for="newAccountRole">Role</label>
+                  <select id="newAccountRole">
+                    <option value="contributor">Contributor (Mobile / Web Sync)</option>
+                    <option value="admin">Administrator (Full Console)</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn-accent">Save Account</button>
+            </form>
+          </article>
+
+          <article class="card">
+            <div class="card-head">
+              <h2>OIDC Signing Keys &amp; Apple PKI</h2>
+              <button type="button" id="rotateJwksBtn" class="btn-outline sm">Rotate RS256 Key</button>
+            </div>
+            <p id="activeKidInfo" class="muted-copy">Active JWKS kid: —</p>
+            <p class="muted-copy">Native iOS clients authenticate via OAuth 2.0 Authorization Code + S256 PKCE against this domain.</p>
+            <a href="/ca.mobileconfig" class="btn-outline">Download Apple Root CA Trust Profile (.mobileconfig)</a>
+          </article>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2 id="usersTableHeading">Provisioned Accounts</h2>
+          </div>
+          <div tabindex="0" role="region" aria-labelledby="usersTableHeading" class="table-wrapper">
+            <table class="data-table" style="--label-2:'Role';--label-3:'Status';--label-4:'Created';--label-5:'Action'">
+              <thead>
+                <tr>
+                  <th>Username</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="usersTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog for Destructive Actions -->
+  <dialog id="confirmDialog" class="confirm-dialog" closedby="any" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">Confirm deletion</h2>
+    <p id="confirmBody" class="muted-copy"></p>
+    <div class="row-actions end">
+      <button type="button" id="confirmCancelBtn" class="btn-outline">Cancel</button>
+      <button type="button" id="confirmAcceptBtn" class="btn-danger">Delete</button>
+    </div>
+  </dialog>
+
+  <script id="land" type="application/json">/*LAND*/</script>
+  <script>/*APP*/</script>
+</body>
+</html>

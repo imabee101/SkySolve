@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { engine } from "../web/engine";
+import { engine } from "../web/shared/engine";
 
 const bin = await Bun.file(
   "target/wasm32-unknown-unknown/release/skysolve.wasm",
@@ -155,11 +155,46 @@ const packRes = run(
 );
 assert(packRes.bytes > 64 * 48 * 4 && packRes.skypack_b64.length > 1000);
 
+// 5. Verify hot-swapping validated perception.bin weights (`set_model`) in WASM
+const modelBytes = new Uint8Array(await Bun.file("data/perception.bin").arrayBuffer());
+assert.throws(() => run({ op: "set_model" }, new Uint8Array([1, 2, 3, 4])));
+const modelSwap = run({ op: "set_model" }, modelBytes);
+assert.equal(modelSwap.ok, true);
+assert.equal(modelSwap.bytes, modelBytes.byteLength);
+
+// 6. Verify Consumer Bundle Purity & Server-Side OSM Vector Compiler
+const consumerHtml = await Bun.file("dist/index.html").text();
+for (const forbidden of [
+  'type="file"',
+  "Clear maps",
+  "OpenStreetMap .osm",
+  "Import a scene atlas",
+  "Collect 3D survey",
+  'data-tab="captures"',
+  'data-tab="system"',
+]) {
+  assert(
+    !consumerHtml.includes(forbidden),
+    `Consumer bundle must not contain '${forbidden}'`,
+  );
+}
+const adminHtml = await Bun.file("dist/admin.html").text();
+assert(adminHtml.includes("Analytics Observatory") && adminHtml.includes("domeCanvas"));
+
+const { compileOsmXmlToWays } = await import("../server/services/layers");
+const compiledOsm = compileOsmXmlToWays(`<?xml version="1.0"?><osm version="0.6">
+  <node id="1" lat="40.7128" lon="-74.0060"/>
+  <node id="2" lat="40.7138" lon="-74.0050"/>
+  <way id="99"><nd ref="1"/><nd ref="2"/><tag k="highway" v="primary"/><tag k="name" v="Broadway"/></way>
+</osm>`);
+assert.equal(compiledOsm.ways.length, 1);
+assert.equal(compiledOsm.ways[0].name, "Broadway");
+
 run({ op: "reset" });
 assert.throws(() => run({ op: "time", mono: 250 }));
 
 console.log(
-  "WASM inspection isolation, 16-bit quarter-Moon RAW burst, EKF+IMU holdover, NMEA-0183, and .skypack encoder passed.",
+  "WASM inspection isolation, 16-bit quarter-Moon RAW burst, EKF+IMU holdover, NMEA-0183, .skypack encoder, perception hot-swap, and consumer bundle isolation passed.",
 );
 
 if (process.argv[2]) {

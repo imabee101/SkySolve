@@ -49,14 +49,14 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>SkySolve captures raw 14-bit linear camera frames and LiDAR depth for offline celestial/visual positioning and field training bundles.</string>
+	<string>SkySolve uses the camera in Live View to lock your position and UTC time from the sky and surrounding skyline.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>SkySolve reads 100 Hz accelerometer, gyroscope, magnetometer, and barometer data for gravity leveling, multi-frame burst dewarping, and dead-reckoning.</string>
+	<string>SkySolve uses motion sensors and barometric pressure for horizon alignment and smooth visual-inertial tracking.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Used strictly in Training Studio to write isolated ground-truth reference labels into .skypack training uploads for GPU fine-tuning. Never accessed by the SkySolve PNT solver.</string>
+	<string>Used strictly for background accuracy calibration when signed into SkySolve sync. Never used by the offline SkySolve positioning engine.</string>
 	<key>UIFileSharingEnabled</key>
-	<true/>
+	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
+	<false/>
 </dict>
 </plist>

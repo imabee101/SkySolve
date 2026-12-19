@@ -3,15 +3,21 @@ import QuartzCore
 import WebKit
 
 /// Implements `window.webkit.messageHandlers.optics` (`WKScriptMessageHandlerWithReply`)
-/// bridging the embedded SkySolve WASM PNT UI directly to native 14-bit Bayer RAW `AVFoundation`,
-/// 100 Hz `CoreMotion` (accel + gyro + calibrated magnetometer + barometer), and `ARKit` LiDAR depth.
+/// bridging the embedded SkySolve WASM PNT engine directly to native 16-bit linear RGGB `AVFoundation`,
+/// 100 Hz `CoreMotion` (accel + gyro + calibrated magnetometer + barometer), and native Live Visor presentation.
 final class OpticsWebBridge: NSObject, WKScriptMessageHandlerWithReply {
     private let optics: OpticsCaptureEngine
     private let motion: MotionSensorHub
+    private let onOpenVisor: (@MainActor () -> Void)?
 
-    init(optics: OpticsCaptureEngine, motion: MotionSensorHub) {
+    init(
+        optics: OpticsCaptureEngine,
+        motion: MotionSensorHub,
+        onOpenVisor: (@MainActor () -> Void)? = nil
+    ) {
         self.optics = optics
         self.motion = motion
+        self.onOpenVisor = onOpenVisor
         super.init()
     }
 
@@ -42,6 +48,15 @@ final class OpticsWebBridge: NSObject, WKScriptMessageHandlerWithReply {
 
     private func handle(action: String, params: [String: Any]) async throws -> Any {
         switch action {
+        case "openVisor":
+            if let onOpenVisor {
+                await MainActor.run {
+                    onOpenVisor()
+                }
+                return ["ok": true]
+            }
+            return ["ok": false]
+
         case "begin":
             let survey = (params["survey"] as? Bool) ?? false
             motion.start()
@@ -72,7 +87,6 @@ final class OpticsWebBridge: NSObject, WKScriptMessageHandlerWithReply {
                 "frame": live.gray640.base64EncodedString(),
                 "imu": imuArr,
                 "views": views,
-                "folder": "Documents/Surveys",
             ]
             if let depth = live.depthMm640 {
                 resp["depth"] = depth.base64EncodedString()
@@ -88,18 +102,24 @@ final class OpticsWebBridge: NSObject, WKScriptMessageHandlerWithReply {
         case "captureRawBurst":
             motion.start()
             let count = (params["count"] as? Int) ?? 4
-            let (_, rawUp, rawMag, pHpa) = motion.recentSamples(maxCount: 10)
-            optics.updateMotionHint(upDev: rawUp, gyroNorm: 0.1)
+            let (_, hintUp, _, _) = motion.recentSamples(maxCount: 10)
+            optics.updateMotionHint(upDev: hintUp, gyroNorm: 0.1)
             let rawFrames = try await optics.captureRawBurst(frameCount: count)
-            let (imuSlice, _, _, _) = motion.recentSamples(maxCount: 90)
+            let (imuSlice, _, _, _) = motion.recentSamples(maxCount: 110)
             guard let first = rawFrames.first else {
-                throw NSError(domain: "SkySolve", code: 21, userInfo: [NSLocalizedDescriptionKey: "Empty silent sky burst"])
+                throw NSError(domain: "SkySolve", code: 21, userInfo: [NSLocalizedDescriptionKey: "Sky stream warming up"])
             }
 
+            let synced = motion.sensorsNear(mono: first.monoTimestamp)
             let isFront = (first.source == .frontTrueDepth)
             let alignedImu = isFront ? SkyPackEncoder.rotateFrontImu(imuSlice) : imuSlice
-            let up = (isFront && rawUp.count == 3) ? [-rawUp[0], rawUp[1], -rawUp[2]] : rawUp
-            let mag = (isFront && rawMag?.count == 3) ? [-rawMag![0], rawMag![1], -rawMag![2]] : rawMag
+            let up = (isFront && synced.up.count == 3) ? [-synced.up[0], synced.up[1], -synced.up[2]] : synced.up
+            let mag = (isFront && synced.mag?.count == 3) ? [-synced.mag![0], synced.mag![1], -synced.mag![2]] : synced.mag
+            let compass: [Double]? = {
+                guard let c = synced.compass, c.count == 2 else { return nil }
+                let az = isFront ? (c[0] + 180.0).truncatingRemainder(dividingBy: 360.0) : c[0]
+                return [az, c[1]]
+            }()
 
             var combined = Data(capacity: rawFrames.reduce(0) { $0 + $1.bayerU16LE.count })
             for f in rawFrames { combined.append(f.bayerU16LE) }
@@ -124,49 +144,17 @@ final class OpticsWebBridge: NSObject, WKScriptMessageHandlerWithReply {
                 "imu": imuArr,
                 "up": up,
                 "mag_ut": mag as Any? ?? NSNull(),
-                "pressure_hpa": pHpa as Any? ?? NSNull(),
+                "compass_deg": compass as Any? ?? NSNull(),
+                "pressure_hpa": synced.pressureHpa as Any? ?? NSNull(),
+                "utc_hint": Date().timeIntervalSince1970,
+                "iso": first.iso,
+                "exposure_s": first.exposureSec,
+                "ev100": first.ev100,
                 "now_mono": CACurrentMediaTime(),
             ]
 
-        case "capture":
-            // Legacy 8-bit dual-frame compatibility fallback
-            guard let (live, _) = optics.latestLiveFrame() else {
-                throw NSError(domain: "SkySolve", code: 22, userInfo: [NSLocalizedDescriptionKey: "Camera warming up"])
-            }
-            let (_, up, _, _) = motion.recentSamples(maxCount: 10)
-            let b64 = live.gray640.base64EncodedString()
-            return [
-                "cam": [
-                    "w": live.cam.w,
-                    "h": live.cam.h,
-                    "f": live.cam.f,
-                    "cx": live.cam.cx,
-                    "cy": live.cam.cy,
-                ],
-                "frame": b64,
-                "second": b64,
-                "up": up,
-                "stamp": max(0.0, CACurrentMediaTime() - live.mono),
-            ]
-
-        case "savePlate":
-            let val = (params["value"] as? String) ?? "{}"
-            let name = "sky-\(Int(Date().timeIntervalSince1970)).json"
-            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent(name)
-            try val.data(using: .utf8)?.write(to: url, options: .atomic)
-            return name
-
-        case "saveAtlas":
-            let val = (params["value"] as? String) ?? "{}"
-            let name = "lidar-\(Int(Date().timeIntervalSince1970)).atlas"
-            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent(name)
-            try val.data(using: .utf8)?.write(to: url, options: .atomic)
-            return name
-
         default:
-            throw NSError(domain: "SkySolve", code: 29, userInfo: [NSLocalizedDescriptionKey: "Unknown optics action \(action)"])
+            throw NSError(domain: "SkySolve", code: 29, userInfo: [NSLocalizedDescriptionKey: "Unsupported action \(action)"])
         }
     }
 }

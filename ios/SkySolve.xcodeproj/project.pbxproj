@@ -10,13 +10,14 @@
 		BB0000000000000000000001 /* SkySolveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* SkySolveApp.swift */; };
 		BB0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000002 /* ContentView.swift */; };
 		BB0000000000000000000003 /* SkySolveWebContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* SkySolveWebContainer.swift */; };
-		BB0000000000000000000004 /* TrainingStudioSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* TrainingStudioSheet.swift */; };
+		BB0000000000000000000004 /* LiveVisorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* LiveVisorSheet.swift */; };
+		BB000000000000000000000C /* NerdStatsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000C /* NerdStatsSheet.swift */; };
 		BB0000000000000000000005 /* MotionSensorHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* MotionSensorHub.swift */; };
 		BB0000000000000000000006 /* OpticsCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000006 /* OpticsCaptureEngine.swift */; };
-		BB0000000000000000000007 /* TrainingGroundTruth.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* TrainingGroundTruth.swift */; };
+		BB0000000000000000000007 /* ReferenceLocationTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* ReferenceLocationTracker.swift */; };
 		BB0000000000000000000008 /* OpticsWebBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* OpticsWebBridge.swift */; };
 		BB0000000000000000000009 /* SkyPackEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* SkyPackEncoder.swift */; };
-		BB000000000000000000000A /* TrainingApiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000A /* TrainingApiClient.swift */; };
+		BB000000000000000000000A /* TelemetrySyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000A /* TelemetrySyncClient.swift */; };
 		BB000000000000000000000B /* OidcAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* OidcAuthManager.swift */; };
 		BB0000000000000000000010 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* index.html */; };
 		BB0000000000000000000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* Assets.xcassets */; };
@@ -27,13 +28,14 @@
 		AA0000000000000000000001 /* SkySolveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkySolveApp.swift; sourceTree = "<group>"; };
 		AA0000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		AA0000000000000000000003 /* SkySolveWebContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkySolveWebContainer.swift; sourceTree = "<group>"; };
-		AA0000000000000000000004 /* TrainingStudioSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingStudioSheet.swift; sourceTree = "<group>"; };
+		AA0000000000000000000004 /* LiveVisorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveVisorSheet.swift; sourceTree = "<group>"; };
+		AA000000000000000000000C /* NerdStatsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NerdStatsSheet.swift; sourceTree = "<group>"; };
 		AA0000000000000000000005 /* MotionSensorHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionSensorHub.swift; sourceTree = "<group>"; };
 		AA0000000000000000000006 /* OpticsCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpticsCaptureEngine.swift; sourceTree = "<group>"; };
-		AA0000000000000000000007 /* TrainingGroundTruth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingGroundTruth.swift; sourceTree = "<group>"; };
+		AA0000000000000000000007 /* ReferenceLocationTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReferenceLocationTracker.swift; sourceTree = "<group>"; };
 		AA0000000000000000000008 /* OpticsWebBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpticsWebBridge.swift; sourceTree = "<group>"; };
 		AA0000000000000000000009 /* SkyPackEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkyPackEncoder.swift; sourceTree = "<group>"; };
-		AA000000000000000000000A /* TrainingApiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingApiClient.swift; sourceTree = "<group>"; };
+		AA000000000000000000000A /* TelemetrySyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetrySyncClient.swift; sourceTree = "<group>"; };
 		AA000000000000000000000B /* OidcAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OidcAuthManager.swift; sourceTree = "<group>"; };
 		AA000000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000000000000000000010 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = index.html; sourceTree = "<group>"; };
@@ -79,7 +81,8 @@
 			children = (
 				AA0000000000000000000002 /* ContentView.swift */,
 				AA0000000000000000000003 /* SkySolveWebContainer.swift */,
-				AA0000000000000000000004 /* TrainingStudioSheet.swift */,
+				AA0000000000000000000004 /* LiveVisorSheet.swift */,
+				AA000000000000000000000C /* NerdStatsSheet.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -89,7 +92,7 @@
 			children = (
 				AA0000000000000000000005 /* MotionSensorHub.swift */,
 				AA0000000000000000000006 /* OpticsCaptureEngine.swift */,
-				AA0000000000000000000007 /* TrainingGroundTruth.swift */,
+				AA0000000000000000000007 /* ReferenceLocationTracker.swift */,
 			);
 			path = Sensors;
 			sourceTree = "<group>";
@@ -99,7 +102,7 @@
 			children = (
 				AA0000000000000000000008 /* OpticsWebBridge.swift */,
 				AA0000000000000000000009 /* SkyPackEncoder.swift */,
-				AA000000000000000000000A /* TrainingApiClient.swift */,
+				AA000000000000000000000A /* TelemetrySyncClient.swift */,
 				AA000000000000000000000B /* OidcAuthManager.swift */,
 			);
 			path = Bridge;
@@ -197,13 +200,14 @@
 				BB0000000000000000000001 /* SkySolveApp.swift in Sources */,
 				BB0000000000000000000002 /* ContentView.swift in Sources */,
 				BB0000000000000000000003 /* SkySolveWebContainer.swift in Sources */,
-				BB0000000000000000000004 /* TrainingStudioSheet.swift in Sources */,
+				BB0000000000000000000004 /* LiveVisorSheet.swift in Sources */,
+				BB000000000000000000000C /* NerdStatsSheet.swift in Sources */,
 				BB0000000000000000000005 /* MotionSensorHub.swift in Sources */,
 				BB0000000000000000000006 /* OpticsCaptureEngine.swift in Sources */,
-				BB0000000000000000000007 /* TrainingGroundTruth.swift in Sources */,
+				BB0000000000000000000007 /* ReferenceLocationTracker.swift in Sources */,
 				BB0000000000000000000008 /* OpticsWebBridge.swift in Sources */,
 				BB0000000000000000000009 /* SkyPackEncoder.swift in Sources */,
-				BB000000000000000000000A /* TrainingApiClient.swift in Sources */,
+				BB000000000000000000000A /* TelemetrySyncClient.swift in Sources */,
 				BB000000000000000000000B /* OidcAuthManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

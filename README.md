@@ -15,7 +15,7 @@
   <a href="src/bridge.rs"><img src="https://img.shields.io/badge/WASM-Offline_Zero--Network-654ff0?logo=webassembly" alt="WebAssembly"></a>
   <a href="ios/SkySolve.xcodeproj"><img src="https://img.shields.io/badge/iOS_17%2B-14--Bit_Bayer_RAW_%2B_LiDAR-000000?logo=apple" alt="iOS 17+"></a>
   <a href="src/nmea.rs"><img src="https://img.shields.io/badge/Output-NMEA--0183_(GGA_%C2%B7_RMC_%C2%B7_ZDA_%C2%B7_GST)-0b6bcb" alt="NMEA-0183"></a>
-  <a href="oidc.ts"><img src="https://img.shields.io/badge/Auth-OIDC_1.0_%2B_OAuth_2.1_PKCE-1f883d" alt="OIDC 1.0 + PKCE"></a>
+  <a href="server/auth/service.ts"><img src="https://img.shields.io/badge/Auth-OIDC_1.0_%2B_OAuth_2.1_PKCE-1f883d" alt="OIDC 1.0 + PKCE"></a>
 </p>
 
 <p align="center">
@@ -162,7 +162,7 @@ Between celestial sights, a 15-state Error-State EKF integrates 100 Hz strapdown
 # 1. Build optimized native CLI binaries (skysolve_pnt, skybench, train_pnt, atlas)
 cargo build --release --locked --bins
 
-# 2. Build the offline WebAssembly bundle (dist/index.html + ios/SkySolve/Resources/index.html)
+# 2. Build the isolated Consumer (dist/index.html + iOS) and Admin (dist/admin.html) bundles
 bun run build
 
 # 3. Run strict TypeScript check, all 21 Rust unit tests, and WASM + CLI isolation verification
@@ -184,6 +184,10 @@ target/release/skysolve_pnt replay path/to/capture.skypack --nmea
 # Solve an uncompressed 12–16 bit DNG/TIFF RAW sky exposure with gravity & magnetometer vectors
 target/release/skysolve_pnt dng exposure.dng --up 0.0,0.42,-0.91 --mag 4.2,-21.5,38.0 --nmea
 
+# Inspect a .skypack sensor packet or perception.bin model artifact as structured JSON
+target/release/skysolve_pnt inspect path/to/capture.skypack
+target/release/skysolve_pnt model-info data/perception.bin
+
 # Run the 6-regime all-weather PNT & perception A/B ablation benchmark
 target/release/skybench --all-weather --ab-compare
 
@@ -198,17 +202,36 @@ target/release/train_pnt --ingest /var/lib/skysolve/captures
 
 Browser sandboxes restrict WebRTC camera streams on iOS to 8-bit tone-mapped YUV. The native Xcode application ([`ios/SkySolve.xcodeproj`](ios/SkySolve.xcodeproj)) interfaces directly with Apple's low-level camera, inertial, LiDAR, and Secure Enclave / Keychain APIs on **iPhone 15 Pro** (`iOS 17.0+`):
 
-- **14-Bit Un-Demosaiced Bayer RAW Bursts ([`OpticsCaptureEngine.swift`](ios/SkySolve/Sensors/OpticsCaptureEngine.swift))**: Captures true 14-bit sensor data via `AVCapturePhotoOutput` (`isBayerRAWPixelFormat`) across the **0.5× Ultra-Wide (13 mm)**, **1× Main (24 mm)**, and **3× Telephoto (77 mm)** modules. Native landscape CMOS buffers are rotated $90^\circ$ CW at the $2\times 2$ Bayer CFA quad level (`RGGB` $\to$ `GRBG`) to align sub-pixel optical axes with portrait `CoreMotion` axes, then photon-summed over $k\times k$ same-color super-pixels into 16-bit linear dynamic range (`+12 dB` SNR) alongside factory `AVCameraCalibrationData` intrinsics and optional lossless 12 MP `.DNG` sidecars.
+- **Silent Dual-Camera Radiometry ([`OpticsCaptureEngine.swift`](ios/SkySolve/Sensors/OpticsCaptureEngine.swift))**: Streams simultaneous 10-bit/8-bit BiPlanar feeds across the **0.5× Ultra-Wide (108.6° HFOV)** and **Front TrueDepth** cameras via `AVCaptureMultiCamSession`, undoing ISP white-balance gains to recover calibrated 16-bit linear RGGB spectral radiance alongside factory intrinsics, skyline horizon lock, and live FAST/Shi-Tomasi visual feature tracks with zero shutter noise.
 - **100 Hz CoreMotion & Barometry ([`MotionSensorHub.swift`](ios/SkySolve/Sensors/MotionSensorHub.swift))**: Streams 100 Hz zenith-positive specific force (`accel`), 3-axis `gyro`, calibrated geomagnetic vector (`mag_ut`), and `CMAltimeter` pressure (`hPa`).
-- **ARKit LiDAR RGB-D Survey**: Streams synchronized 640-px luminance, millimeter-quantized `sceneDepth`, and 6-DoF ENU poses to compile `.atlas` maps on-device.
-- **Strict Ground-Truth Isolation ([`TrainingGroundTruth.swift`](ios/SkySolve/Sensors/TrainingGroundTruth.swift))**: `CLLocationManager` is used exclusively inside **Training Studio** to append isolated `EVALTRTH` evaluation footers to training uploads; `OpticsWebBridge` and the live PNT solver have zero access to CoreLocation.
-- **App Transport Security & Domain OIDC ([`OidcAuthManager.swift`](ios/SkySolve/Bridge/OidcAuthManager.swift), [`Info.plist`](ios/SkySolve/Info.plist))**: Enforces strict HTTPS TLS with zero ATS exceptions, `ASWebAuthenticationSession` (`skysolve://oauth/callback`) `S256` PKCE sign-in, native `Security.framework` `RS256` & `ES256` `id_token` JWS verification, device-only Keychain token storage, single-flight coalesced `refresh_token` rotation, SHA-256 upload integrity headers, and offline capture queuing (`Documents/PendingTraining/`).
+- **Tactile Consumer Live Visor & Read-Only Nerd Stats ([`LiveVisorSheet.swift`](ios/SkySolve/UI/LiveVisorSheet.swift), [`NerdStatsSheet.swift`](ios/SkySolve/UI/NerdStatsSheet.swift))**: 100% automatic continuous sky and skyline positioning with landmark reticles, horizon alignment glow, overhead Sky Compass PiP, animated Sky Lock confidence ring, haptic lock confirmation, and an optional read-only **Stats for Nerds** physics HUD.
+- **Strict Reference Isolation ([`ReferenceLocationTracker.swift`](ios/SkySolve/Sensors/ReferenceLocationTracker.swift))**: `CLLocationManager` is isolated strictly for appending `EVALTRTH` calibration footers to background `.skypack` uploads when signed in; `OpticsWebBridge` and the live PNT solver have zero access to CoreLocation.
+- **Native First-Party Sign-In & Silent Sync ([`OidcAuthManager.swift`](ios/SkySolve/Bridge/OidcAuthManager.swift), [`TelemetrySyncClient.swift`](ios/SkySolve/Bridge/TelemetrySyncClient.swift), [`Info.plist`](ios/SkySolve/Info.plist))**: Native SwiftUI Sign-In sheet with iOS Keychain autofill authenticating directly over `SkySolveTlsSession` (`POST /api/auth/token`, trusting the bundled CA anchor with zero browser popups), device-only Keychain token storage, single-flight coalesced `refresh_token` rotation, SHA-256 upload integrity headers, and automatic `NWPathMonitor` background queue synchronization.
+
+### Sync & Deploy to Mac + Paired iPhone 15 Pro
+
+Non-interactive SSH sessions cannot unlock macOS `login.keychain-db` for Apple `codesign`. To sync from the Linux server (`appsynergy`) to the Mac build host (`192.168.101.21`) and pop the keychain password prompt directly on the Mac desktop:
+
+```sh
+# 1. Sync repository working tree to ~/SkySolve on the Mac
+rsync -az --delete \
+  --exclude '.git/' --exclude 'target/' --exclude 'node_modules/' \
+  --exclude 'var/' --exclude 'ios/build/' --exclude 'ios/build-verify/' \
+  ./ imma@192.168.101.21:~/SkySolve/
+
+# 2. Launch deploy-device.sh in Terminal.app on the Mac desktop to prompt for keychain unlock, sign, install & launch
+ssh -o BatchMode=yes imma@192.168.101.21 \
+  "osascript -e 'tell application \"Terminal\"' -e 'activate' -e 'do script \"cd ~/SkySolve/ios && ./deploy-device.sh\"' -e 'end tell'"
+```
 
 ---
 
-## Production HTTPS & OIDC Deployment
+## Production HTTPS, RBAC & Admin Console Deployment
 
-The offline WebAssembly PNT application (`/`) is served publicly without login so navigation and timing work offline anywhere. All `/api/*` training ingestion, model distribution, and GPU retraining routes require **OpenID Connect 1.0 / OAuth 2.0 Authorization Code + PKCE (`S256`)** Bearer tokens ([`oidc.ts`](oidc.ts), [`serve.ts`](serve.ts)).
+SkySolve strictly separates consumer navigation from administrative operations across two independent compiled bundles and role-enforced API zones ([`serve.ts`](serve.ts), [`server/router.ts`](server/router.ts)):
+
+1. **Consumer Application (`/`, `dist/index.html`)**: Served publicly with zero login wall so positioning and timing work offline anywhere. Silently caches active `perception.bin` weights (`/api/public/model`) and pre-indexed regional street/atlas geometry (`/api/public/coverage`) in the background via `ETag`. Signed-in users (`contributor` or `admin`) silently contribute stride-gated `.skypack` telemetry packets (`POST /api/telemetry/skypack`).
+2. **Dedicated Admin & Analytics Console (`/admin`, `dist/admin.html`)**: Strictly enforced for `role === "admin"` across every `/api/admin/*` route (`401` unauthenticated, `403` non-admin). Houses the 4-canvas PNT Analytics Observatory, responsive Captures & NMEA-0183 inspector, CUDA GPU fine-tuning controls, OpenStreetMap/atlas coverage publishing, and OIDC account & RS256 JWKS key administration.
 
 `serve.ts` binds cleanly to a **local Unix domain socket** (`UNIX_SOCKET=/run/skysolve/skysolve.sock`, `0660`) behind Caddy/Nginx TLS `443`, or terminates **HTTPS directly on TCP `443`** when `CERT` and `KEY` are provided.
 
@@ -216,10 +239,10 @@ The offline WebAssembly PNT application (`/`) is served publicly without login s
 sequenceDiagram
     participant iOS as iPhone 15 Pro (OidcAuthManager + Keychain)
     participant Auth as ASWebAuthenticationSession
-    participant Edge as HTTPS Domain (TLS 443 -> unix:/run/skysolve/skysolve.sock)
+    participant Edge as HTTPS Domain (https://skysolve.imabee.com)
     participant GPU as Pre-Compiled Rust & CUDA Binaries
 
-    iOS->>Edge: GET https://pnt.yourdomain.com/api/auth/config
+    iOS->>Edge: GET https://skysolve.imabee.com/api/auth/config
     Edge-->>iOS: { mode, issuer, discovery_url, client_id, scopes }
     iOS->>Edge: GET /.well-known/openid-configuration & jwks_uri
     iOS->>Auth: /oauth/authorize (PKCE S256 + state + nonce)
@@ -229,21 +252,18 @@ sequenceDiagram
     iOS->>Edge: POST /oauth/token (code + code_verifier)
     Edge-->>iOS: { access_token, id_token (at_hash), refresh_token }
     Note over iOS: Verify RS256/ES256 JWS via SecKeyVerifySignature + iss, aud, exp, nonce, at_hash -> Keychain
-    iOS->>Edge: POST /api/training/skypack (Bearer + X-SkySolve-Content-SHA256)
-    Edge->>GPU: skysolve_pnt replay (blind evaluation vs. EVALTRTH)
-    GPU-->>Edge: Blind WGS-84 fix + horizontal error (m)
-    Edge-->>iOS: 200 OK { sha256, deduplicated, blind_eval }
-    iOS->>Edge: POST /api/training/retrain (requires training:retrain scope)
-    Edge->>GPU: train_pnt --ingest /var/lib/skysolve/captures
-    GPU-->>Edge: Validated perception-<sha>.bin promoted atomically
+    iOS->>Edge: POST /api/telemetry/skypack (Bearer + X-SkySolve-Content-SHA256)
+    Edge->>GPU: skysolve_pnt inspect (blind evaluation vs. EVALTRTH)
+    GPU-->>Edge: Blind WGS-84 fix + radiometry + horizontal error (m)
+    Edge-->>iOS: 200 OK { ok: true, synced: true }
 ```
 
-### 1. Provision systemd + TLS `443` Reverse Proxy (Built-In Domain OIDC)
+### 1. Provision systemd + TLS `443` Service (Built-In Domain OIDC)
 
 Ready-to-deploy production templates are provided in [`deploy/skysolve.service`](deploy/skysolve.service) and [`deploy/Caddyfile`](deploy/Caddyfile):
 
 ```sh
-# 1. Build release binaries & single-file WASM bundle into /opt/skysolve
+# 1. Build release binaries & isolated consumer + admin bundles
 cargo build --release --locked --bins
 bun run build
 
@@ -257,7 +277,7 @@ SKYSOLVE_DATA_DIR=/var/lib/skysolve OIDC_USER_PASSWORD='<strong-field-secret>' \
 # Optional zero-downtime RS256 signing key rotation (retains prior public keys in /.well-known/jwks.json)
 SKYSOLVE_DATA_DIR=/var/lib/skysolve bun serve.ts keys rotate
 
-# 3. Enable hardened systemd daemon (/run/skysolve/skysolve.sock) & HTTPS 443 proxy
+# 3. Enable hardened systemd daemon
 sudo cp deploy/skysolve.service /etc/systemd/system/skysolve.service
 sudo systemctl daemon-reload && sudo systemctl enable --now skysolve.service
 ```
@@ -265,49 +285,47 @@ sudo systemctl daemon-reload && sudo systemctl enable --now skysolve.service
 To terminate **TLS `443` directly** in `serve.ts` without an upstream proxy:
 
 ```sh
-PUBLIC_ORIGIN=https://pnt.yourdomain.com \
-CERT=/etc/ssl/pnt.yourdomain.com/fullchain.pem \
-KEY=/etc/ssl/pnt.yourdomain.com/privkey.pem \
+PUBLIC_ORIGIN=https://skysolve.imabee.com \
+CERT=/etc/skysolve/tls/fullchain.pem \
+KEY=/etc/skysolve/tls/key.pem \
 SKYSOLVE_DATA_DIR=/var/lib/skysolve \
 bun run start
 ```
 
 ### 2. Federating with an External OIDC Domain (Keycloak, Authentik, Okta, Auth0, Zitadel)
 
-Set `OIDC_ISSUER_URL` in [`deploy/skysolve.service`](deploy/skysolve.service) to delegate authentication to an external identity domain. `oidc.ts` automatically discovers `${OIDC_ISSUER_URL}/.well-known/openid-configuration`, caches `jwks_uri` with `kid`-rotation refresh, and verifies `RS256`, `RS384`, `RS512`, `ES256` (`P-256`), `ES384`, and `EdDSA` (`Ed25519`) Bearer tokens:
+Set `OIDC_ISSUER_URL` in [`deploy/skysolve.service`](deploy/skysolve.service) to delegate authentication to an external identity domain. [`server/auth/service.ts`](server/auth/service.ts) automatically discovers `${OIDC_ISSUER_URL}/.well-known/openid-configuration`, caches `jwks_uri` with `kid`-rotation refresh, and verifies `RS256`, `RS384`, `RS512`, `ES256` (`P-256`), `ES384`, and `EdDSA` (`Ed25519`) Bearer tokens:
 
 ```ini
-Environment=PUBLIC_ORIGIN=https://pnt.yourdomain.com
-Environment=OIDC_ISSUER_URL=https://id.yourdomain.com
+Environment=PUBLIC_ORIGIN=https://skysolve.imabee.com
+Environment=OIDC_ISSUER_URL=https://id.imabee.com
 Environment=OIDC_CLIENT_ID=skysolve-ios
-Environment=OIDC_AUDIENCE=https://pnt.yourdomain.com/api
+Environment=OIDC_AUDIENCE=https://skysolve.imabee.com/api
 Environment=TRUST_PROXY=true
 Environment=UNIX_SOCKET=/run/skysolve/skysolve.sock
 ```
 
 ### Production Endpoints & Configuration Reference
 
-| Route | Auth / Scope | Description |
+| Route | Auth / Role | Description |
 | :--- | :--- | :--- |
-| `GET /` · `/sw.js` · `/manifest.webmanifest` | Public (Offline PWA) | Zero-network WebAssembly PNT client |
-| `GET /healthz` | Public | Liveness & binary/OIDC readiness probe |
-| `GET /api/auth/config` | Public | Domain OIDC discovery bootstrap for iOS client |
-| `GET /.well-known/openid-configuration` | Public (Built-in IdP) | OpenID Connect Discovery 1.0 document |
-| `GET /.well-known/jwks.json` | Public (Built-in IdP) | Active + rotated public signing JWK ring |
-| `GET\|POST /oauth/authorize` | Interactive + PKCE `S256` | Authorization Code sign-in (`X-Frame-Options: DENY`, nonce CSP) |
-| `POST /oauth/token` | PKCE / Refresh Rotation | Mints `access_token`, `id_token` (`at_hash`), and rotated `refresh_token` |
-| `GET\|POST /oauth/userinfo` | Bearer (`openid`) | Standard OIDC UserInfo claims |
-| `POST /oauth/revoke` · `GET /oauth/logout` | Public / Session | RFC 7009 token family revocation & `Clear-Site-Data` logout |
-| `GET /api/status` | Bearer | Capture metrics, active/latest GPU job status, active model SHA-256 |
-| `GET /api/models/latest` | Bearer (`If-None-Match`) | `ETag`-versioned `perception.bin` distribution |
-| `POST /api/training/skypack` | Bearer (`training:write`) | Atomic SHA-256-verified `.skypack` (+ `.dng`) ingestion & blind eval |
-| `POST /api/training/dng` | Bearer (`training:write`) | Atomic SHA-256-verified raw `.DNG` ingestion |
-| `POST /api/training/retrain` | Bearer (`training:retrain`) | Launches asynchronous `train_pnt --ingest` GPU fine-tuning job (`202`) |
-| `GET /api/training/jobs/:id` | Bearer | Durable job status, exit code, promoted model digest & logs |
+| `GET /` · `/sw.js` · `/manifest.webmanifest` | Public (Offline PWA) | Consumer WebAssembly PNT map application |
+| `GET /api/public/model` · `/api/public/coverage` | Public (`ETag`) | Silent background `perception.bin` & pre-indexed street/atlas sync |
+| `GET /healthz` · `/ca.mobileconfig` | Public | Readiness probe & Apple Root CA trust profile |
+| `GET /api/auth/config` · `/.well-known/*` | Public | Domain OIDC Discovery 1.0 & active/rotated JWKS ring |
+| `GET\|POST /oauth/authorize` · `/oauth/token` | OAuth 2.1 PKCE `S256` | Native iOS & CLI Authorization Code + rotating refresh tokens |
+| `GET\|POST /api/auth/{session,login,logout}` | `__Host-` `HttpOnly` Cookie | First-party web session authentication with CSRF protection |
+| `POST /api/telemetry/skypack` | `contributor` \| `admin` | Silent SHA-256-verified `.skypack` ingestion & blind Rust PNT evaluation |
+| `GET /admin` | Admin Console Entry | Dedicated Admin & Analytics Console (`dist/admin.html`) |
+| `GET /api/admin/{overview,events}` | `admin` only | Full KPIs, 4-canvas analytics series, GPU telemetry & live SSE stream |
+| `GET\|POST\|DELETE /api/admin/captures/*` | `admin` only | Capture dataset explorer, NMEA-0183 inspection, upload & deletion |
+| `POST /api/admin/training/retrain` · `/models/*` | `admin` only | CUDA `train_pnt` fine-tuning jobs & perception model activation |
+| `GET\|POST\|DELETE /api/admin/layers/*` | `admin` only | Server-side `.osm` street vector compiler & 3D `.atlas` publisher |
+| `GET\|POST /api/admin/{users,keys/rotate}` | `admin` only | Account provisioning, status toggles & zero-downtime JWKS rotation |
 
 | Environment Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `PUBLIC_ORIGIN` | Request host | Canonical HTTPS origin (`https://pnt.yourdomain.com`); blocks Host-header poisoning |
+| `PUBLIC_ORIGIN` | Request host | Canonical HTTPS origin (`https://skysolve.imabee.com`); blocks Host-header poisoning |
 | `UNIX_SOCKET` | *(Unset)* | Unix domain socket path (`/run/skysolve/skysolve.sock`, `0660`) for reverse-proxy deployments |
 | `CERT` / `KEY` | *(Unset)* | TLS certificate & private key paths (defaults TCP listener to standard HTTPS `443`) |
 | `TRUST_PROXY` | `false` | Honor `X-Real-IP` and `X-Forwarded-*` headers from trusted local proxy |
@@ -354,11 +372,14 @@ SkySolve/
 │   ├── pack.rs                  # SKYPACK1 codec & strict EVALTRTH live-solver isolation
 │   ├── bridge.rs                # WebAssembly JSON/binary ABI
 │   └── bin/                     # skysolve_pnt, skybench, train_pnt, atlas CLI binaries
-├── ios/                         # Native iOS 17+ Xcode project (14-bit Bayer RAW, 100 Hz CoreMotion, LiDAR, OIDC Keychain)
-├── deploy/                      # Production systemd unit (skysolve.service) & HTTPS 443 Caddyfile
-├── oidc.ts / serve.ts           # Production OIDC 1.0 + OAuth 2.0 PKCE provider, JWKS verifier & domain daemon
-├── web/ / bundle.ts             # Offline PWA frontend & single-file WASM/iOS bundle compiler
-└── scripts/verify.ts            # Automated zero-trust WASM isolation, 16-bit RAW burst & CLI replay test suite
+├── ios/                         # Native iOS 17+ Xcode project (Live Visor HUD, Dual-Cam Radiometry, 100 Hz CoreMotion, OIDC Keychain)
+├── deploy/                      # Production systemd unit (skysolve.service), Vault PKI renewal & HTTPS 443 Caddyfile
+├── serve.ts / server/           # Canonical OIDC 1.0 + OAuth 2.0 PKCE provider, RBAC router, layer indexer & CUDA job services
+├── web/consumer/                # Offline consumer map & Live View PWA (compiled to dist/index.html & iOS)
+├── web/admin/                   # Dedicated Admin & 4-Canvas PNT Analytics Console (compiled to dist/admin.html)
+├── web/shared/                  # Shared WebAssembly ABI, cryptographic helpers & session client
+├── bundle.ts                    # Dual-bundle compiler (consumer dist/index.html + admin dist/admin.html)
+└── scripts/                     # Automated zero-trust WASM verification (verify.ts) & E2E RBAC/UI audit (check-ui.py)
 ```
 
 ---

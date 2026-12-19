@@ -4,8 +4,8 @@ use crate::{
     pack::{encode_skypack, EvalTruth, ImuRecord, SkyPackHeader},
     perception::{Perception, PerceptionMode},
     raw::{
-        extract_lunar_limb, extract_point_sources, solve_sky_dome, stack_burst, LinearImage,
-        RawFormat,
+        extract_lunar_limb, extract_point_sources, solve_sky_dome_with_exposure, stack_burst,
+        LinearImage, RawFormat, SkyExposureMeta,
     },
     sky::*,
     vision::*,
@@ -53,6 +53,14 @@ enum Op {
         pressure_hpa: Option<f64>,
         temp_c: Option<f64>,
         day: Option<i64>,
+        #[serde(default)]
+        utc_hint: Option<f64>,
+        #[serde(default)]
+        iso: Option<f64>,
+        #[serde(default)]
+        exposure_s: Option<f64>,
+        #[serde(default)]
+        ev100: Option<f64>,
         mode: Option<PerceptionMode>,
         mono: f64,
     },
@@ -67,6 +75,7 @@ enum Op {
         header: SkyPackHeader,
         eval_truth: Option<EvalTruth>,
     },
+    SetModel,
     Reset,
     Time {
         mono: f64,
@@ -354,6 +363,10 @@ impl State {
                 pressure_hpa,
                 temp_c,
                 day,
+                utc_hint,
+                iso,
+                exposure_s,
+                ev100,
                 mode,
                 mono,
             } => {
@@ -386,7 +399,16 @@ impl State {
 
                 let gyro = self.nav.camera_gyro_trace();
                 let stacked = stack_burst(&decoded, cam, &frame_times, &gyro)?;
-                let (up_dev, up_sig) = self.nav.filtered_up_device(up);
+                let t_ref = frame_times.first().copied().unwrap_or(mono);
+                let ep = self.nav.sensors_at_epoch(
+                    t_ref,
+                    up,
+                    mag_ut,
+                    compass_mag_az_deg,
+                    pressure_hpa,
+                    temp_c,
+                );
+                let (up_dev, up_sig) = (ep.up_dev, ep.up_sigma_rad);
                 // Vision camera frame (+X right, +Y down, +Z fwd) vs device frame (+X right, +Y up, -Z fwd)
                 let up_cam = V::new(up_dev.x, -up_dev.y, -up_dev.z);
 
@@ -397,12 +419,36 @@ impl State {
                     pts.retain(|p| (p.xy[0] - m.center_xy[0]).hypot(p.xy[1] - m.center_xy[1]) > excl);
                 }
 
-                let sky_dome =
-                    solve_sky_dome(&stacked, cam, up_cam, &self.perception, p_mode).ok();
-                let sun_ray_dev = sky_dome
-                    .as_ref()
-                    .map(|sd| cam_ray_to_device(V::from(sd.ray_cam)).into());
-                let sun_sig = sky_dome.as_ref().map(|sd| sd.sigma_rad);
+                let exp_meta = SkyExposureMeta {
+                    iso,
+                    exposure_s,
+                    ev100,
+                };
+                let sky_dome = solve_sky_dome_with_exposure(
+                    &stacked,
+                    cam,
+                    up_cam,
+                    &self.perception,
+                    p_mode,
+                    exp_meta,
+                )
+                .ok();
+                let (sun_ray_dev, sun_sig) = if let Some(ref sd) = sky_dome {
+                    let (r_dev, sig) = self.nav.accumulate_and_refine_sky_dome(
+                        t_ref,
+                        sd,
+                        up_dev,
+                        ep.mag_dev_ut,
+                    );
+                    (Some(r_dev.into()), Some(sig))
+                } else {
+                    (None, None)
+                };
+
+                let valid_utc_hint =
+                    utc_hint.filter(|u| u.is_finite() && *u > 1_700_000_000.0 && *u < 2_200_000_000.0);
+                let day_resolved =
+                    day.or_else(|| valid_utc_hint.map(|u| (u / 86400.0).floor() as i64));
 
                 let sight = SkySight {
                     focal: cam.f,
@@ -416,15 +462,21 @@ impl State {
                     sun_px: None,
                     sun_ray_dev,
                     sun_sigma_rad: sun_sig,
-                    mag_dev_ut: mag_ut,
-                    compass_mag_az_deg,
-                    pressure_hpa,
-                    temp_c,
+                    mag_dev_ut: ep.mag_dev_ut,
+                    compass_mag_az_deg: ep.compass_mag_az_deg,
+                    pressure_hpa: ep.pressure_hpa,
+                    temp_c: ep.temp_c,
                     alt_m: Some(self.nav.solution(mono).alt_m),
-                    day_hint: day,
+                    day_hint: day_resolved,
                 };
 
-                let prior = self.nav.clock.prior(mono);
+                // Verified celestial DisciplinedClock always takes precedence; non-GPS device chronometer
+                // provides marine-chronometer UTC when no independent lunar/stellar lock has occurred yet.
+                let prior = self
+                    .nav
+                    .clock
+                    .prior(mono)
+                    .or_else(|| valid_utc_hint.map(|utc| ClockPrior { utc, std_s: 5.0 }));
                 let fix = solve_all_weather(&sight, prior)?;
                 self.nav.fuse_celestial(mono, &fix)?;
 
@@ -467,6 +519,22 @@ impl State {
                 Ok(json!({
                     "bytes": bin.len(),
                     "skypack_b64": encode_base64(&bin),
+                }))
+            }
+            Op::SetModel => {
+                if bytes.len() < 40 || &bytes[..8] != crate::perception::MAGIC {
+                    return Err("Invalid perception weights header");
+                }
+                let next = Perception::from_bytes(bytes);
+                if next.skydome.is_none() || next.starpatch.is_none() || next.imu.is_none() {
+                    return Err("Corrupt or truncated perception weights");
+                }
+                let flags = next.flags;
+                self.perception = next;
+                Ok(json!({
+                    "ok": true,
+                    "flags": flags,
+                    "bytes": bytes.len(),
                 }))
             }
             Op::Reset => {
@@ -571,5 +639,16 @@ mod tests {
         assert!(
             (p[0] * 110574.28 - 10.).abs() < 0.0001 && (p[1] * 111319.49 - 10.).abs() < 0.0001
         );
+    }
+
+    #[test]
+    fn model_hot_swap_validates_payload() {
+        let mut s = State::default();
+        assert!(s.run(Op::SetModel, b"bad_weights").is_err());
+        let valid = include_bytes!("../data/perception.bin");
+        assert!(s.run(Op::SetModel, &valid[..128]).is_err());
+        let res = s.run(Op::SetModel, valid).unwrap();
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["bytes"], valid.len());
     }
 }

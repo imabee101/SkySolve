@@ -32,6 +32,18 @@ pub struct SkyPackHeader {
     pub black_level: u16,
     pub frame_times: Vec<f64>,
     pub imu: Vec<ImuRecord>,
+    /// Optional non-GPS device system chronometer UTC timestamp (seconds) at burst capture.
+    #[serde(default)]
+    pub capture_utc_s: Option<f64>,
+    /// Optional CMOS sensor ISO sensitivity for physical radiance calibration.
+    #[serde(default)]
+    pub iso: Option<f64>,
+    /// Optional per-frame CMOS integration time (seconds) for physical radiance calibration.
+    #[serde(default)]
+    pub exposure_s: Option<f64>,
+    /// Optional calibrated physical exposure value (`EV100`) of the sky stream.
+    #[serde(default)]
+    pub ev100: Option<f64>,
 }
 
 /// Strictly isolated offline benchmark / RTX 4090 fine-tuning metadata.
@@ -174,6 +186,10 @@ mod tests {
                 pressure_hpa: Some(1012.4),
                 temp_c: None,
             }],
+            capture_utc_s: Some(1770000000.0),
+            iso: Some(64.0),
+            exposure_s: Some(0.004),
+            ev100: Some(11.2),
         };
         let payload = vec![42u8; 64 * 48 * 2];
         let truth = EvalTruth {

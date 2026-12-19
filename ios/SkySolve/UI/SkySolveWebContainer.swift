@@ -2,21 +2,82 @@ import AVFoundation
 import SwiftUI
 import WebKit
 
-/// Hosts the offline SkySolve WASM PNT application (`Resources/index.html`) inside a full-bleed
-/// `WKWebView` connected to native iPhone 15 Pro hardware via `OpticsWebBridge` (`window.webkit.messageHandlers.optics`).
+/// Coordinates continuous automatic positioning between SwiftUI sensors and the embedded WASM PNT map (`WKWebView`).
+@MainActor
+final class MapWebController: ObservableObject {
+    struct SolvedFix: Decodable {
+        let has_global_fix: Bool?
+        let has_local_fix: Bool?
+        let lat: Double?
+        let lon: Double?
+        let horiz_std_m: Double?
+        let last_source: String?
+    }
+
+    weak var webView: WKWebView?
+    @Published var latestFix: SolvedFix?
+
+    func stepAutoVisualFrame() async {
+        guard let webView else { return }
+        guard let raw = try? await webView.callAsyncJavaScript(
+            "return window.__skysolveAutoStep ? await window.__skysolveAutoStep() : '{}';",
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        ) as? String,
+        let data = raw.data(using: .utf8),
+        let parsed = try? JSONDecoder().decode(SolvedFix.self, from: data) else {
+            return
+        }
+        if parsed.has_global_fix == true || parsed.has_local_fix == true {
+            latestFix = parsed
+        }
+    }
+
+    func stepAutoSkySolve() async -> SolvedFix? {
+        guard let webView else { return nil }
+        guard let raw = try? await webView.callAsyncJavaScript(
+            "return window.__skysolveAutoSky ? await window.__skysolveAutoSky() : '{}';",
+            arguments: [:],
+            in: nil,
+            contentWorld: .page
+        ) as? String,
+        let data = raw.data(using: .utf8),
+        let parsed = try? JSONDecoder().decode(SolvedFix.self, from: data) else {
+            return nil
+        }
+        if parsed.has_global_fix == true || parsed.has_local_fix == true {
+            latestFix = parsed
+        }
+        return parsed
+    }
+}
+
+/// Hosts the offline SkySolve consumer map (`Resources/index.html`) inside a full-bleed
+/// `WKWebView` connected to iPhone hardware via `OpticsWebBridge`.
 struct SkySolveWebContainer: UIViewRepresentable {
     let optics: OpticsCaptureEngine
     let motion: MotionSensorHub
+    let controller: MapWebController
+    let onOpenVisor: @MainActor () -> Void
 
     final class Coordinator {
         let bridge: OpticsWebBridge
-        init(optics: OpticsCaptureEngine, motion: MotionSensorHub) {
-            self.bridge = OpticsWebBridge(optics: optics, motion: motion)
+        init(
+            optics: OpticsCaptureEngine,
+            motion: MotionSensorHub,
+            onOpenVisor: @escaping @MainActor () -> Void
+        ) {
+            self.bridge = OpticsWebBridge(
+                optics: optics,
+                motion: motion,
+                onOpenVisor: onOpenVisor
+            )
         }
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(optics: optics, motion: motion)
+        Coordinator(optics: optics, motion: motion, onOpenVisor: onOpenVisor)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -36,42 +97,18 @@ struct SkySolveWebContainer: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
         webView.isOpaque = true
-        webView.backgroundColor = UIColor(red: 0.78, green: 0.90, blue: 0.96, alpha: 1.0)
+        webView.backgroundColor = UIColor(red: 0.67, green: 0.83, blue: 0.87, alpha: 1.0)
+        controller.webView = webView
 
         if let indexUrl = Bundle.main.url(forResource: "index", withExtension: "html") {
             webView.loadFileURL(indexUrl, allowingReadAccessTo: indexUrl.deletingLastPathComponent())
-        } else {
-            webView.loadHTMLString(
-                "<html><body style='font-family:-apple-system;padding:40px'><h2>Bundle index.html missing</h2><p>Run <code>bun run build</code> in the SkySolve root before building in Xcode.</p></body></html>",
-                baseURL: nil
-            )
         }
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-}
-
-/// Live hardware `AVCaptureVideoPreviewLayer` view for framing sky/scene shots inside Training Studio.
-struct CameraPreviewView: UIViewRepresentable {
-    let session: AVCaptureSession
-
-    final class PreviewUIView: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var videoPreviewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-    }
-
-    func makeUIView(context: Context) -> PreviewUIView {
-        let view = PreviewUIView()
-        view.backgroundColor = .black
-        view.videoPreviewLayer.session = session
-        view.videoPreviewLayer.videoGravity = .resizeAspectFill
-        return view
-    }
-
-    func updateUIView(_ uiView: PreviewUIView, context: Context) {
-        if uiView.videoPreviewLayer.session !== session {
-            uiView.videoPreviewLayer.session = session
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if controller.webView !== uiView {
+            controller.webView = uiView
         }
     }
 }

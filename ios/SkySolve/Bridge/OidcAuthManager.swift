@@ -106,6 +106,25 @@ final class OidcAuthManager: NSObject, ObservableObject {
         let scope: String?
     }
 
+    struct DirectMobileTokenResponse: Codable {
+        struct UserInfo: Codable {
+            let sub: String
+            let username: String
+            let role: String?
+        }
+        let ok: Bool
+        let access_token: String?
+        let expires_in: Int?
+        let refresh_token: String?
+        let id_token: String?
+        let scope: String?
+        let issuer: String?
+        let token_endpoint: String?
+        let revocation_endpoint: String?
+        let user: UserInfo?
+        let error_description: String?
+    }
+
     struct StoredSession: Codable {
         let domainOrigin: String
         let issuer: String
@@ -154,7 +173,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
             case .invalidIdToken(let msg):
                 return "OIDC ID token verification failed: \(msg)"
             case .notAuthenticated:
-                return "Sign in with OIDC to access the Training API."
+                return "Sign in to sync with SkySolve."
             }
         }
     }
@@ -172,7 +191,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
     var isSignedIn: Bool { session != nil }
     var signedInUsername: String? { session?.username }
 
-    /// Normalizes a user-entered domain (`pnt.example.com` or `https://pnt.example.com`) into a canonical HTTPS origin.
+    /// Normalizes a configured domain (`skysolve.imabee.com` or `https://skysolve.imabee.com`) into a canonical HTTPS origin.
     static func normalizeDomainOrigin(_ raw: String) throws -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -207,6 +226,59 @@ final class OidcAuthManager: NSObject, ObservableObject {
             return
         }
         session = Self.readKeychain(account: origin)
+    }
+
+    /// Direct first-party native mobile sign-in (`POST /api/auth/token`) using `SkySolveTlsSession`
+    /// (trusting the bundled CA anchor directly with zero Safari popup or browser redirect).
+    func signInWithPassword(domain rawDomain: String, username: String, password: String) async throws {
+        let origin = try Self.normalizeDomainOrigin(rawDomain)
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+
+        guard let url = URL(string: "\(origin)/api/auth/token") else {
+            throw OidcError.invalidDiscovery("Invalid sign-in URL")
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let payload: [String: String] = [
+            "username": username.trimmingCharacters(in: .whitespacesAndNewlines),
+            "password": password,
+            "client_id": "skysolve-ios",
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+        let (data, resp) = try await SkySolveTlsSession.shared.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let decoded = try? JSONDecoder().decode(DirectMobileTokenResponse.self, from: data)
+
+        guard status == 200,
+              decoded?.ok == true,
+              let accessToken = decoded?.access_token,
+              let user = decoded?.user else {
+            let msg = decoded?.error_description ?? "Invalid username or password."
+            throw OidcError.oauthError(msg)
+        }
+
+        let ttl = TimeInterval(max(60, decoded?.expires_in ?? 3600))
+        let stored = StoredSession(
+            domainOrigin: origin,
+            issuer: decoded?.issuer ?? origin,
+            clientId: "skysolve-ios",
+            tokenEndpoint: decoded?.token_endpoint ?? "\(origin)/oauth/token",
+            revocationEndpoint: decoded?.revocation_endpoint ?? "\(origin)/oauth/revoke",
+            accessToken: accessToken,
+            refreshToken: decoded?.refresh_token,
+            idToken: decoded?.id_token,
+            expiresAt: Date().addingTimeInterval(ttl),
+            subject: user.sub,
+            username: user.username,
+            scope: decoded?.scope ?? "openid profile offline_access telemetry:write"
+        )
+        try Self.writeKeychain(stored, account: origin)
+        self.session = stored
     }
 
     /// Discovers OIDC metadata from the domain, executes Authorization Code + PKCE (`S256`) in `ASWebAuthenticationSession`,

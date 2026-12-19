@@ -4,8 +4,11 @@
 //! Usage:
 //!   skysolve_pnt --self-test [--nmea]
 //!   skysolve_pnt replay <capture.skypack> [--nmea] [--static]
+//!   skysolve_pnt inspect <capture.skypack> [--model <perception.bin>]
+//!   skysolve_pnt model-info [perception.bin]
 //!   skysolve_pnt dng <photo.dng> --up gx,gy,gz [--mag bx,by,bz] [--fov deg] [--nmea]
 
+use serde::Serialize;
 use skysolve::{
     ephemeris::{observer_icrs, topocentric_sun_icrs},
     geophys::{refract_ray, wmm2025},
@@ -13,10 +16,11 @@ use skysolve::{
     pack::{decode_offline_with_eval, ImuRecord},
     perception::{Perception, PerceptionMode},
     raw::{
-        extract_lunar_limb, extract_point_sources, parse_dng_raw, solve_sky_dome, stack_burst,
-        BayerPattern, LinearImage, RawFormat,
+        extract_lunar_limb, extract_point_sources, parse_dng_raw, solve_sky_dome,
+        solve_sky_dome_with_exposure, stack_burst, BayerPattern, LinearImage, RawFormat,
+        SkyExposureMeta,
     },
-    sky::{cam_ray_to_device, solve_all_weather, CelestialFix, Plate, SkySight},
+    sky::{cam_ray_to_device, solve_all_weather, CelestialFix, ClockPrior, Plate, SkySight},
     vision::Camera,
     V,
 };
@@ -70,8 +74,18 @@ fn run_replay(path: &str, emit_nmea: bool, mode: PerceptionMode) -> Result<(), B
         .or_else(|| hdr.imu.last().map(|r| r.mono))
         .unwrap_or(1.0);
 
+    let t_ref = hdr.frame_times.first().copied().unwrap_or(mono);
     let stacked = stack_burst(&frames, hdr.cam, &hdr.frame_times, &nav.camera_gyro_trace())?;
-    let (up_dev, up_sig) = nav.filtered_up_device(hdr.imu.last().map(|r| r.accel));
+    let last_imu = hdr.imu.last();
+    let ep = nav.sensors_at_epoch(
+        t_ref,
+        last_imu.map(|r| r.accel),
+        last_imu.and_then(|r| r.mag_ut),
+        last_imu.and_then(|r| r.compass_deg),
+        last_imu.and_then(|r| r.pressure_hpa),
+        last_imu.and_then(|r| r.temp_c),
+    );
+    let (up_dev, up_sig) = (ep.up_dev, ep.up_sigma_rad);
     let up_cam = V::new(up_dev.x, -up_dev.y, -up_dev.z);
 
     let limb = extract_lunar_limb(&stacked, hdr.cam);
@@ -80,9 +94,17 @@ fn run_replay(path: &str, emit_nmea: bool, mode: PerceptionMode) -> Result<(), B
         let excl = (m.radius_px * 2.3).max(hdr.cam.f * 0.015);
         pts.retain(|p| (p.xy[0] - m.center_xy[0]).hypot(p.xy[1] - m.center_xy[1]) > excl);
     }
-    let sky_dome = solve_sky_dome(&stacked, hdr.cam, up_cam, &perc, mode).ok();
+    let exp_meta = SkyExposureMeta {
+        iso: hdr.iso,
+        exposure_s: hdr.exposure_s,
+        ev100: hdr.ev100,
+    };
+    let sky_dome = solve_sky_dome_with_exposure(&stacked, hdr.cam, up_cam, &perc, mode, exp_meta).ok();
+    let valid_utc = hdr
+        .capture_utc_s
+        .or_else(|| eval.as_ref().and_then(|e| e.unverified_device_utc))
+        .filter(|u| u.is_finite() && *u > 1_700_000_000.0 && *u < 2_200_000_000.0);
 
-    let last_imu = hdr.imu.last();
     let sight = SkySight {
         focal: hdr.cam.f,
         center: [hdr.cam.cx, hdr.cam.cy],
@@ -97,15 +119,19 @@ fn run_replay(path: &str, emit_nmea: bool, mode: PerceptionMode) -> Result<(), B
             .as_ref()
             .map(|sd| cam_ray_to_device(V::from(sd.ray_cam)).into()),
         sun_sigma_rad: sky_dome.as_ref().map(|sd| sd.sigma_rad),
-        mag_dev_ut: last_imu.and_then(|r| r.mag_ut),
-        compass_mag_az_deg: last_imu.and_then(|r| r.compass_deg),
-        pressure_hpa: last_imu.and_then(|r| r.pressure_hpa),
-        temp_c: last_imu.and_then(|r| r.temp_c),
+        mag_dev_ut: ep.mag_dev_ut,
+        compass_mag_az_deg: ep.compass_mag_az_deg,
+        pressure_hpa: ep.pressure_hpa,
+        temp_c: ep.temp_c,
         alt_m: Some(nav.solution(mono).alt_m),
-        day_hint: None,
+        day_hint: valid_utc.map(|u| (u / 86400.0).floor() as i64),
     };
 
-    match solve_all_weather(&sight, nav.clock.prior(mono)) {
+    let prior = nav
+        .clock
+        .prior(mono)
+        .or_else(|| valid_utc.map(|utc| ClockPrior { utc, std_s: 5.0 }));
+    match solve_all_weather(&sight, prior) {
         Ok(fix) => nav.fuse_celestial(mono, &fix)?,
         Err(e) => eprintln!("[skysolve_pnt] Sky sight note: {e}"),
     }
@@ -409,6 +435,419 @@ fn run_self_test(emit_nmea: bool) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct ModelInspection {
+    valid: bool,
+    bytes: usize,
+    flags: u32,
+    has_skydome_net: bool,
+    has_starpatch_net: bool,
+    has_imu_net: bool,
+    metrics: skysolve::perception::ValidationMetrics,
+}
+
+#[derive(Serialize)]
+struct PackInspection {
+    device: String,
+    lens_preset: String,
+    weather_tag: String,
+    auto_regime: String,
+    width: usize,
+    height: usize,
+    focal_px: f64,
+    bit_depth: u8,
+    frames: usize,
+    imu_samples: usize,
+    imu_rate_hz: f64,
+    gyro_rms_rad_s: f64,
+    mag_norm_ut: Option<f64>,
+    pressure_hpa: Option<f64>,
+    point_sources: usize,
+    lunar_limb_detected: bool,
+    sky_coverage: f64,
+    rayleigh_b_r: f64,
+    dynamic_range_db: f64,
+    rgb_hist: [[f64; 16]; 3],
+    polar_dome: Vec<f64>,
+    measured_sun_az_deg: Option<f64>,
+    measured_sun_el_deg: Option<f64>,
+    true_sun_az_deg: Option<f64>,
+    true_sun_el_deg: Option<f64>,
+    sun_az_error_deg: Option<f64>,
+    pnt: skysolve::nav::PntSolution,
+    ref_lat: Option<f64>,
+    ref_lon: Option<f64>,
+    eval_error_m: Option<f64>,
+    utc_error_s: Option<f64>,
+    ekf_nees_ratio: Option<f64>,
+}
+
+fn run_model_info(path_opt: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes: Vec<u8> = match path_opt {
+        Some(p) => fs::read(p)?,
+        None => include_bytes!("../../data/perception.bin").to_vec(),
+    };
+    let perc = Perception::from_bytes(&bytes);
+    let info = ModelInspection {
+        valid: perc.flags != 0,
+        bytes: bytes.len(),
+        flags: perc.flags,
+        has_skydome_net: perc.skydome.is_some(),
+        has_starpatch_net: perc.starpatch.is_some(),
+        has_imu_net: perc.imu.is_some(),
+        metrics: perc.metrics,
+    };
+    println!("{}", serde_json::to_string(&info)?);
+    Ok(())
+}
+
+fn run_inspect(path: &str, model_path: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let raw = fs::read(path)?;
+    let (pack, eval) = decode_offline_with_eval(&raw)?;
+    let hdr = &pack.header;
+    let perc = match model_path {
+        Some(mp) => Perception::from_bytes(&fs::read(mp)?),
+        None => Perception::embedded(),
+    };
+
+    let mut nav = NavigationFilter::new();
+    nav.mode = PerceptionMode::Hybrid;
+    nav.ingest_imu(&hdr.imu);
+
+    let bpf = hdr.bytes_per_frame();
+    let mut frames = Vec::with_capacity(hdr.frame_times.len());
+    for chunk in pack.frame_bytes.chunks_exact(bpf) {
+        frames.push(LinearImage::decode(
+            chunk,
+            hdr.cam.w,
+            hdr.cam.h,
+            hdr.format,
+            hdr.bit_depth,
+            hdr.black_level,
+        )?);
+    }
+
+    let mono = hdr
+        .frame_times
+        .last()
+        .copied()
+        .or_else(|| hdr.imu.last().map(|r| r.mono))
+        .unwrap_or(1.0);
+
+    let t_ref = hdr.frame_times.first().copied().unwrap_or(mono);
+    let stacked = stack_burst(&frames, hdr.cam, &hdr.frame_times, &nav.camera_gyro_trace())?;
+    let last_imu = hdr.imu.last();
+    let ep = nav.sensors_at_epoch(
+        t_ref,
+        last_imu.map(|r| r.accel),
+        last_imu.and_then(|r| r.mag_ut),
+        last_imu.and_then(|r| r.compass_deg),
+        last_imu.and_then(|r| r.pressure_hpa),
+        last_imu.and_then(|r| r.temp_c),
+    );
+    let (up_dev, up_sig) = (ep.up_dev, ep.up_sigma_rad);
+    let up_cam = V::new(up_dev.x, -up_dev.y, -up_dev.z);
+
+    let limb = extract_lunar_limb(&stacked, hdr.cam);
+    let mut pts = extract_point_sources(&stacked, &perc, PerceptionMode::Hybrid, 65);
+    if let Some(ref m) = limb {
+        let excl = (m.radius_px * 2.3).max(hdr.cam.f * 0.015);
+        pts.retain(|p| (p.xy[0] - m.center_xy[0]).hypot(p.xy[1] - m.center_xy[1]) > excl);
+    }
+    let exp_meta = SkyExposureMeta {
+        iso: hdr.iso,
+        exposure_s: hdr.exposure_s,
+        ev100: hdr.ev100,
+    };
+    let sky_dome = solve_sky_dome_with_exposure(
+        &stacked,
+        hdr.cam,
+        up_cam,
+        &perc,
+        PerceptionMode::Hybrid,
+        exp_meta,
+    )
+    .ok();
+
+    let mag_dev = ep.mag_dev_ut;
+    let north_cam = if let Some(m) = mag_dev {
+        let mc = V::new(m[0], -m[1], -m[2]);
+        let h = mc - up_cam * mc.dot(&up_cam);
+        if h.norm() > 1e-4 {
+            h.normalize()
+        } else {
+            V::new(0.0, -1.0, 0.0)
+        }
+    } else {
+        let ref_v = if up_cam.z.abs() < 0.9 {
+            V::new(0.0, 0.0, 1.0)
+        } else {
+            V::new(0.0, -1.0, 0.0)
+        };
+        (ref_v - up_cam * ref_v.dot(&up_cam)).normalize()
+    };
+    let east_cam = north_cam.cross(&up_cam).normalize();
+
+    let mut hist = [[0.0f64; 16]; 3];
+    let mut polar_sum = [0.0f64; 96];
+    let mut polar_cnt = [0usize; 96];
+    let mut lums = Vec::new();
+    let mut sky_r = 0.0f64;
+    let mut sky_b = 0.0f64;
+    let mut sky_px = 0usize;
+    let mut total_px = 0usize;
+
+    let step_y = (stacked.h / 64).max(1);
+    let step_x = (stacked.w / 64).max(1);
+    for y in (0..stacked.h).step_by(step_y) {
+        for x in (0..stacked.w).step_by(step_x) {
+            let idx = y * stacked.w + x;
+            let r = (stacked.r[idx] as f64).clamp(0.0, 1.0);
+            let g = (stacked.g[idx] as f64).clamp(0.0, 1.0);
+            let b = (stacked.b[idx] as f64).clamp(0.0, 1.0);
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            total_px += 1;
+            lums.push(lum);
+            hist[0][((r.sqrt() * 16.0).floor() as usize).min(15)] += 1.0;
+            hist[1][((g.sqrt() * 16.0).floor() as usize).min(15)] += 1.0;
+            hist[2][((b.sqrt() * 16.0).floor() as usize).min(15)] += 1.0;
+
+            let ray = hdr.cam.ray(x as f64, y as f64).normalize();
+            let sin_el = ray.dot(&up_cam);
+            if sin_el > 0.02 {
+                sky_px += 1;
+                sky_r += r;
+                sky_b += b;
+                let el_deg = sin_el.clamp(0.0, 1.0).asin().to_degrees();
+                let az_deg = ray
+                    .dot(&east_cam)
+                    .atan2(ray.dot(&north_cam))
+                    .to_degrees()
+                    .rem_euclid(360.0);
+                let ring = ((el_deg / 15.0).floor() as usize).min(5);
+                let sec = ((az_deg / 22.5).floor() as usize).min(15);
+                polar_sum[ring * 16 + sec] += lum;
+                polar_cnt[ring * 16 + sec] += 1;
+            }
+        }
+    }
+
+    for ch in &mut hist {
+        let mx = ch.iter().copied().fold(1.0, f64::max);
+        for v in ch.iter_mut() {
+            *v = (*v / mx * 1000.0).round() / 1000.0;
+        }
+    }
+    let max_polar = polar_sum
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| if polar_cnt[i] > 0 { s / polar_cnt[i] as f64 } else { 0.0 })
+        .fold(1e-6, f64::max);
+    let polar_dome: Vec<f64> = polar_sum
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            if polar_cnt[i] > 0 {
+                ((s / polar_cnt[i] as f64 / max_polar) * 1000.0).round() / 1000.0
+            } else {
+                -1.0
+            }
+        })
+        .collect();
+
+    lums.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p05 = lums.get(lums.len() / 20).copied().unwrap_or(1e-4).max(1e-5);
+    let p99 = lums.get(lums.len() * 99 / 100).copied().unwrap_or(0.5).max(1e-4);
+    let dynamic_range_db = ((20.0 * (p99 / p05).log10()) * 10.0).round() / 10.0;
+    let rayleigh_b_r = if sky_r > 1e-5 {
+        ((sky_b / sky_r) * 1000.0).round() / 1000.0
+    } else {
+        1.0
+    };
+
+    let (raw_sun_mag_az_deg, measured_sun_el_deg) = if let Some(ref sd) = sky_dome {
+        let rc = V::from(sd.ray_cam).normalize();
+        let el = rc.dot(&up_cam).clamp(-1.0, 1.0).asin().to_degrees();
+        let az = rc
+            .dot(&east_cam)
+            .atan2(rc.dot(&north_cam))
+            .to_degrees()
+            .rem_euclid(360.0);
+        (Some(az), Some((el * 10.0).round() / 10.0))
+    } else {
+        (None, None)
+    };
+
+    let valid_utc = hdr
+        .capture_utc_s
+        .or_else(|| eval.as_ref().and_then(|e| e.unverified_device_utc))
+        .filter(|u| u.is_finite() && *u > 1_700_000_000.0 && *u < 2_200_000_000.0);
+
+    let sight = SkySight {
+        focal: hdr.cam.f,
+        center: [hdr.cam.cx, hdr.cam.cy],
+        up: up_dev.into(),
+        up_sigma_rad: Some(up_sig),
+        stars: pts.iter().map(|p| p.xy).collect(),
+        star_sigmas_px: Some(pts.iter().map(|p| p.sigma_px).collect()),
+        moon: limb.map(|l| l.center_xy),
+        moon_sigma_px: limb.map(|l| l.sigma_px),
+        sun_px: None,
+        sun_ray_dev: sky_dome
+            .as_ref()
+            .map(|sd| cam_ray_to_device(V::from(sd.ray_cam)).into()),
+        sun_sigma_rad: sky_dome.as_ref().map(|sd| sd.sigma_rad),
+        mag_dev_ut: mag_dev,
+        compass_mag_az_deg: ep.compass_mag_az_deg,
+        pressure_hpa: ep.pressure_hpa,
+        temp_c: ep.temp_c,
+        alt_m: Some(nav.solution(mono).alt_m),
+        day_hint: valid_utc.map(|u| (u / 86400.0).floor() as i64),
+    };
+
+    let prior = nav
+        .clock
+        .prior(mono)
+        .or_else(|| valid_utc.map(|utc| ClockPrior { utc, std_s: 5.0 }));
+    if let Ok(fix) = solve_all_weather(&sight, prior) {
+        let _ = nav.fuse_celestial(mono, &fix);
+    }
+    let sol = nav.solution(mono);
+
+    let measured_sun_az_deg = raw_sun_mag_az_deg.map(|maz| {
+        let dec = match (sol.lat, sol.lon) {
+            (Some(la), Some(lo)) => {
+                let u = valid_utc.or(sol.utc).unwrap_or(1_797_714_000.0);
+                wmm2025(la, lo, sol.alt_m, u).declination_deg
+            }
+            _ => 0.0,
+        };
+        (((maz + dec).rem_euclid(360.0)) * 10.0).round() / 10.0
+    });
+
+    let auto_regime = if hdr.weather_tag != "auto" && hdr.weather_tag != "field" && !hdr.weather_tag.is_empty() {
+        hdr.weather_tag.clone()
+    } else if pts.len() >= 4 {
+        "night_sky".to_string()
+    } else if let Some(ref sd) = sky_dome {
+        match sd.regime {
+            skysolve::raw::SkyRegime::DirectDisk => {
+                if rayleigh_b_r >= 1.32 { "clear_day" } else { "thin_cloud" }
+            }
+            skysolve::raw::SkyRegime::ThinCloudMie => "thin_cloud",
+            skysolve::raw::SkyRegime::OvercastAnisotropic => "heavy_overcast",
+            skysolve::raw::SkyRegime::TwilightRayleigh => "twilight",
+        }
+        .to_string()
+    } else if (sky_px as f64 / total_px.max(1) as f64) < 0.1 {
+        "indoor_walk".to_string()
+    } else {
+        "heavy_overcast".to_string()
+    };
+
+    let imu_rate_hz = if hdr.imu.len() >= 2 {
+        let dt = hdr.imu.last().unwrap().mono - hdr.imu.first().unwrap().mono;
+        if dt > 0.01 {
+            (((hdr.imu.len() - 1) as f64 / dt) * 10.0).round() / 10.0
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let gyro_rms_rad_s = if !hdr.imu.is_empty() {
+        let sq: f64 = hdr
+            .imu
+            .iter()
+            .map(|s| s.gyro[0] * s.gyro[0] + s.gyro[1] * s.gyro[1] + s.gyro[2] * s.gyro[2])
+            .sum();
+        (((sq / hdr.imu.len() as f64).sqrt()) * 1000.0).round() / 1000.0
+    } else {
+        0.0
+    };
+    let mag_norm_ut = mag_dev.map(|m| (((m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt()) * 100.0).round() / 100.0);
+
+    let mut ref_lat = None;
+    let mut ref_lon = None;
+    let mut eval_error_m = None;
+    let mut utc_error_s = None;
+    let mut ekf_nees_ratio = None;
+    let mut true_sun_az_deg = None;
+    let mut true_sun_el_deg = None;
+    let mut sun_az_error_deg = None;
+
+    if let Some(ev) = eval {
+        ref_lat = ev.ref_lat;
+        ref_lon = ev.ref_lon;
+        if let (Some(rlat), Some(rlon), Some(slat), Some(slon)) =
+            (ev.ref_lat, ev.ref_lon, sol.lat, sol.lon)
+        {
+            let err = haversine_m(rlat, rlon, slat, slon);
+            eval_error_m = Some((err * 10.0).round() / 10.0);
+            if sol.horiz_std_m > 0.0 {
+                ekf_nees_ratio = Some(((err / sol.horiz_std_m) * 1000.0).round() / 1000.0);
+            }
+        }
+        if let (Some(rutc), Some(sutc)) = (ev.unverified_device_utc, sol.utc) {
+            utc_error_s = Some(((sutc - rutc).abs() * 100.0).round() / 100.0);
+        }
+        if let (Some(rlat), Some(rlon), Some(rutc)) =
+            (ev.ref_lat, ev.ref_lon, ev.unverified_device_utc)
+        {
+            let (site_km, enu_icrs) = observer_icrs(rutc, rlat, rlon, ev.ref_alt_m.unwrap_or(0.0));
+            let s_enu = (enu_icrs.transpose() * topocentric_sun_icrs(rutc, site_km)).normalize();
+            let t_el = s_enu.z.clamp(-1.0, 1.0).asin().to_degrees();
+            let t_az = s_enu.x.atan2(s_enu.y).to_degrees().rem_euclid(360.0);
+            true_sun_az_deg = Some((t_az * 10.0).round() / 10.0);
+            true_sun_el_deg = Some((t_el * 10.0).round() / 10.0);
+            if let Some(maz) = measured_sun_az_deg {
+                let diff = ((maz - t_az + 540.0).rem_euclid(360.0) - 180.0).abs();
+                sun_az_error_deg = Some((diff * 10.0).round() / 10.0);
+            }
+        }
+    }
+
+    let report = PackInspection {
+        device: hdr.device.clone(),
+        lens_preset: hdr.lens_preset.clone(),
+        weather_tag: hdr.weather_tag.clone(),
+        auto_regime,
+        width: hdr.cam.w,
+        height: hdr.cam.h,
+        focal_px: (hdr.cam.f * 100.0).round() / 100.0,
+        bit_depth: hdr.bit_depth,
+        frames: hdr.frame_times.len(),
+        imu_samples: hdr.imu.len(),
+        imu_rate_hz,
+        gyro_rms_rad_s,
+        mag_norm_ut,
+        pressure_hpa: last_imu.and_then(|r| r.pressure_hpa),
+        point_sources: pts.len(),
+        lunar_limb_detected: limb.is_some(),
+        sky_coverage: sky_dome
+            .as_ref()
+            .map(|s| (s.sky_coverage * 1000.0).round() / 1000.0)
+            .unwrap_or((sky_px as f64 / total_px.max(1) as f64 * 1000.0).round() / 1000.0),
+        rayleigh_b_r,
+        dynamic_range_db,
+        rgb_hist: hist,
+        polar_dome,
+        measured_sun_az_deg,
+        measured_sun_el_deg,
+        true_sun_az_deg,
+        true_sun_el_deg,
+        sun_az_error_deg,
+        pnt: sol,
+        ref_lat,
+        ref_lon,
+        eval_error_m,
+        utc_error_s,
+        ekf_nees_ratio,
+    };
+    println!("{}", serde_json::to_string(&report)?);
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     let emit_nmea = args.iter().any(|a| a == "--nmea");
@@ -421,6 +860,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--self-test") {
         return run_self_test(emit_nmea);
     }
+    if args.len() >= 2 && args[1] == "model-info" {
+        return run_model_info(args.get(2).map(|s| s.as_str()));
+    }
+    if args.len() >= 3 && args[1] == "inspect" {
+        let model_idx = args.iter().position(|a| a == "--model");
+        let model_path = model_idx.and_then(|i| args.get(i + 1)).map(|s| s.as_str());
+        return run_inspect(&args[2], model_path);
+    }
     if args.len() >= 3 && args[1] == "replay" {
         return run_replay(&args[2], emit_nmea, mode);
     }
@@ -429,7 +876,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     eprintln!(
-        "Usage:\n  skysolve_pnt --self-test [--nmea]\n  skysolve_pnt replay <capture.skypack> [--nmea] [--static]\n  skysolve_pnt dng <photo.dng> --up gx,gy,gz [--mag bx,by,bz] [--fov deg] [--nmea]"
+        "Usage:\n  skysolve_pnt --self-test [--nmea]\n  skysolve_pnt replay <capture.skypack> [--nmea] [--static]\n  skysolve_pnt inspect <capture.skypack> [--model <perception.bin>]\n  skysolve_pnt model-info [perception.bin]\n  skysolve_pnt dng <photo.dng> --up gx,gy,gz [--mag bx,by,bz] [--fov deg] [--nmea]"
     );
     std::process::exit(1);
 }

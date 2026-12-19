@@ -1,10 +1,10 @@
 import CoreLocation
 import Foundation
 
-/// Strictly isolated Ground-Truth Labeler used ONLY when building `.skypack` training bundles
-/// for the RTX 4090 Training API (`EVALTRTH` footer).
-/// The live SkySolve PNT engine has zero reference to this class.
-final class TrainingGroundTruth: NSObject, ObservableObject, CLLocationManagerDelegate {
+/// Strictly isolated reference coordinate tracker used exclusively for appending
+/// `EVALTRTH` evaluation footers to background `.skypack` telemetry uploads when signed in.
+/// Neither `OpticsWebBridge` nor the live SkySolve PNT solver has any reference to this class.
+final class ReferenceLocationTracker: NSObject, ObservableObject, CLLocationManagerDelegate {
     struct Snapshot {
         let lat: Double
         let lon: Double
@@ -26,7 +26,7 @@ final class TrainingGroundTruth: NSObject, ObservableObject, CLLocationManagerDe
         manager.distanceFilter = kCLDistanceFilterNone
     }
 
-    func startForTrainingCollection() {
+    func start() {
         manager.requestWhenInUseAuthorization()
         manager.startUpdatingLocation()
         if CLLocationManager.headingAvailable() {

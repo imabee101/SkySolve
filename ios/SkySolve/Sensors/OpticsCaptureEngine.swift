@@ -38,6 +38,9 @@ final class OpticsCaptureEngine: NSObject, ObservableObject, @unchecked Sendable
         let fullDngData: Data?
         let source: ActiveCameraSource
         let gyroNormRadS: Double
+        let iso: Double
+        let exposureSec: Double
+        let ev100: Double
     }
 
     struct LivePreviewFrame {
@@ -135,7 +138,7 @@ final class OpticsCaptureEngine: NSObject, ObservableObject, @unchecked Sendable
     @Published var vioTrackCount: Int = 0
     @Published var opticalFlowPxS: Double = 0.0
     @Published var autoRegime: String = "heavy_overcast"
-    @Published var autoRegimeLabel: String = "Scanning Sky…"
+    @Published var autoRegimeLabel: String = "Aligning Sky…"
     @Published var activeSkySource: ActiveCameraSource = .backUltraWide
     @Published var liveEv100: Double = 10.0
     @Published var liveBlueRedRatio: Double = 1.0
@@ -438,28 +441,35 @@ final class OpticsCaptureEngine: NSObject, ObservableObject, @unchecked Sendable
 
         // Wait up to 600ms if ring buffer just started warming up
         for _ in 0..<12 {
-            frameLock.lock()
-            let ready = !backRing.isEmpty || !frontRing.isEmpty
-            frameLock.unlock()
+            let ready = frameLock.withLock { !backRing.isEmpty || !frontRing.isEmpty }
             if ready { break }
             try? await Task.sleep(nanoseconds: 55_000_000)
         }
 
-        frameLock.lock()
-        let up = latestUpDev
-        let bStats = backStats
-        let fStats = frontStats
-        let bPool = backRing
-        let fPool = frontRing
-        let dualOn = isMultiCamActive && !fPool.isEmpty
-        frameLock.unlock()
+        let (up, bStats, fStats, bPool, fPool, dualOn) = frameLock.withLock {
+            (
+                latestUpDev,
+                backStats,
+                frontStats,
+                backRing,
+                frontRing,
+                isMultiCamActive && !frontRing.isEmpty
+            )
+        }
 
-        // Decide automatically whether Front camera (screen facing sky while walking looking at phone, `up.z > 0.22`)
-        // or Back Ultra-Wide camera (Google Maps Live View upright scan or pointed at sky) has better sky dome!
-        let frontScore = (dualOn ? fStats.skyFraction : 0.0) + max(0.0, up[2]) * 0.55
-        let backScore = bStats.skyFraction + max(0.0, -up[2]) * 0.55 + (1.0 - abs(up[2])) * 0.22
+        // Prefer Back 0.5× Ultra-Wide whenever it sees sky; only allow Front TrueDepth when phone is held
+        // flat screen-up outdoors (`up.z > 0.45`, `EV100 >= 8.8`, genuine Rayleigh/cloud sky, zero face/ceiling).
+        let frontOutdoorEligible = dualOn
+            && up.count == 3
+            && up[2] > 0.45
+            && fStats.ev100 >= 8.8
+            && fStats.skyFraction >= 0.58
+            && fStats.blueRedRatio >= 1.07
+            && bStats.skyFraction < 0.35
+        let frontScore = (frontOutdoorEligible ? fStats.skyFraction : 0.0) + max(0.0, up[2]) * 0.45
+        let backScore = bStats.skyFraction + max(0.0, -up[2]) * 0.55 + (1.0 - abs(up[2])) * 0.25
 
-        let useFront = dualOn && (frontScore > backScore + 0.08) && fPool.count >= 2
+        let useFront = frontOutdoorEligible && (frontScore > backScore + 0.12) && fPool.count >= 2
         let chosenPool = useFront ? fPool : bPool
         let chosenStats = useFront ? fStats : bStats
 
@@ -467,10 +477,14 @@ final class OpticsCaptureEngine: NSObject, ObservableObject, @unchecked Sendable
             throw NSError(domain: "SkySolve", code: 3, userInfo: [NSLocalizedDescriptionKey: "Silent stream warming up"])
         }
 
-        // Select up to `frameCount` lowest-motion-blur frames from the last ~1.4s, ordered chronologically
+        // Anchor around the lowest-gyro-blur recent frame and keep burst tight (<= 0.36s span) to prevent spin skew
         let wanted = max(1, min(frameCount, chosenPool.count))
-        let lowBlur = chosenPool
-            .suffix(16)
+        let recentSlice = Array(chosenPool.suffix(12))
+        let anchorMono = recentSlice.min(by: { $0.gyroNormRadS < $1.gyroNormRadS })?.monoTimestamp
+            ?? recentSlice.last!.monoTimestamp
+        let tightWindow = recentSlice.filter { abs($0.monoTimestamp - anchorMono) <= 0.36 }
+        let candidateFrames = tightWindow.count >= min(2, wanted) ? tightWindow : Array(recentSlice.suffix(wanted + 1))
+        let lowBlur = candidateFrames
             .sorted { $0.gyroNormRadS < $1.gyroNormRadS }
             .prefix(wanted)
             .sorted { $0.monoTimestamp < $1.monoTimestamp }
@@ -545,12 +559,12 @@ final class OpticsCaptureEngine: NSObject, ObservableObject, @unchecked Sendable
 
     static func friendlyRegimeTitle(_ tag: String) -> String {
         switch tag {
-        case "night_sky": return "Night Sky · Stars/Lunar"
-        case "twilight": return "Twilight · Rayleigh Belt"
-        case "clear_day": return "Clear Sky · Rayleigh + Sun"
-        case "thin_cloud": return "Broken Cloud · Mie Peak"
-        case "indoor_walk": return "Urban / Canopy VIO"
-        default: return "Heavy Overcast · CIE-Perez"
+        case "night_sky": return "Night Stars"
+        case "twilight": return "Twilight Sky"
+        case "clear_day": return "Clear Sky"
+        case "thin_cloud": return "Broken Cloud"
+        case "indoor_walk": return "Street View"
+        default: return "Overcast Sky"
         }
     }
 }
@@ -569,11 +583,6 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             let s = CMTimeGetSeconds(d.exposureDuration)
             return (s.isFinite && s > 1e-6) ? s : (1.0 / 120.0)
         }()
-        let wb = dev?.deviceWhiteBalanceGains ?? AVCaptureDevice.WhiteBalanceGains(redGain: 1.8, greenGain: 1.0, blueGain: 1.7)
-        let rGain = max(1.0, Double(wb.redGain))
-        let gGain = max(1.0, Double(wb.greenGain))
-        let bGain = max(1.0, Double(wb.blueGain))
-        let maxGain = max(rGain, max(gGain, bGain))
 
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
@@ -581,6 +590,8 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         let pixFmt = CVPixelBufferGetPixelFormatType(pb)
         let is10Bit = (pixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange ||
                        pixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+        let isVideoRange = (pixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                            pixFmt == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
 
         let srcW = CVPixelBufferGetWidthOfPlane(pb, 0)
         let srcH = CVPixelBufferGetHeightOfPlane(pb, 0)
@@ -603,6 +614,8 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         var lumaGrid = [Float](repeating: 0, count: pairsW * pairsH)
 
         var skyCount = 0
+        var centerFaceOrDarkCount = 0
+        var centerSampleCount = 0
         var skyRSum = 0.0
         var skyBSum = 0.0
         var lumaSum = 0.0
@@ -620,7 +633,7 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         @inline(__always)
         func invGamma(_ c: Double) -> Double {
             let v = min(1.0, max(0.0, c))
-            return v <= 0.04045 ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.2)
+            return v <= 0.04045 ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.4)
         }
 
         bayerData.withUnsafeMutableBytes { rawBuf in
@@ -636,23 +649,41 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
                     let cb: Double
                     let cr: Double
                     if is10Bit {
-                        yNorm = Double(yPtr16[sy * yStride16 + sx]) / 65472.0
-                        cb = Double(uvPtr16[cuvY * uvStride16 + cuvX * 2]) / 65472.0 - 0.5
-                        cr = Double(uvPtr16[cuvY * uvStride16 + cuvX * 2 + 1]) / 65472.0 - 0.5
+                        let yRaw = Double(yPtr16[sy * yStride16 + sx])
+                        let cbRaw = Double(uvPtr16[cuvY * uvStride16 + cuvX * 2])
+                        let crRaw = Double(uvPtr16[cuvY * uvStride16 + cuvX * 2 + 1])
+                        if isVideoRange {
+                            yNorm = min(1.0, max(0.0, (yRaw - 4096.0) / 56064.0))
+                            cb = (cbRaw - 32768.0) / 57344.0
+                            cr = (crRaw - 32768.0) / 57344.0
+                        } else {
+                            yNorm = min(1.0, max(0.0, yRaw / 65472.0))
+                            cb = cbRaw / 65472.0 - 0.5
+                            cr = crRaw / 65472.0 - 0.5
+                        }
                     } else {
-                        yNorm = Double(yPtr8[sy * yRowBytes + sx]) / 255.0
-                        cb = Double(uvPtr8[cuvY * uvRowBytes + cuvX * 2]) / 255.0 - 0.5
-                        cr = Double(uvPtr8[cuvY * uvRowBytes + cuvX * 2 + 1]) / 255.0 - 0.5
+                        let yRaw = Double(yPtr8[sy * yRowBytes + sx])
+                        let cbRaw = Double(uvPtr8[cuvY * uvRowBytes + cuvX * 2])
+                        let crRaw = Double(uvPtr8[cuvY * uvRowBytes + cuvX * 2 + 1])
+                        if isVideoRange {
+                            yNorm = min(1.0, max(0.0, (yRaw - 16.0) / 219.0))
+                            cb = (cbRaw - 128.0) / 224.0
+                            cr = (crRaw - 128.0) / 224.0
+                        } else {
+                            yNorm = yRaw / 255.0
+                            cb = cbRaw / 255.0 - 0.5
+                            cr = crRaw / 255.0 - 0.5
+                        }
                     }
 
-                    let rSrgb = min(1.0, max(0.0, yNorm + 1.402 * cr))
-                    let gSrgb = min(1.0, max(0.0, yNorm - 0.344136 * cb - 0.714136 * cr))
-                    let bSrgb = min(1.0, max(0.0, yNorm + 1.772 * cb))
+                    // BT.709 / D65 sRGB -> exact IEC 61966-2-1 linear RGB (preserves full highlight headroom & true D65 B/R!)
+                    let rSrgb = min(1.0, max(0.0, yNorm + 1.5748 * cr))
+                    let gSrgb = min(1.0, max(0.0, yNorm - 0.187324 * cb - 0.468124 * cr))
+                    let bSrgb = min(1.0, max(0.0, yNorm + 1.8556 * cb))
 
-                    // Undo ISP white balance so physical CMOS Rayleigh/Mie B/R ratio is preserved!
-                    let rLin = min(1.0, invGamma(rSrgb) * (maxGain / rGain))
-                    let gLin = min(1.0, invGamma(gSrgb) * (maxGain / gGain))
-                    let bLin = min(1.0, invGamma(bSrgb) * (maxGain / bGain))
+                    let rLin = invGamma(rSrgb)
+                    let gLin = invGamma(gSrgb)
+                    let bLin = invGamma(bSrgb)
 
                     let r16 = UInt16(clamping: Int((rLin * 65535.0).rounded())).littleEndian
                     let g16 = UInt16(clamping: Int((gLin * 65535.0).rounded())).littleEndian
@@ -675,15 +706,21 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
                     lumaGrid[idx] = Float(yNorm)
                     lumaSum += lum
 
-                    // Detect sky pixels (avoiding near-field skin tone on front camera via Cr-Cb chroma check!)
-                    let isSkinLike = isFront && (cr > 0.045 && cb < 0.02 && rSrgb > bSrgb * 1.18)
-                    let inUpperZone = isFront || (Double(py) < Double(pairsH) * 0.65)
-                    if !isSkinLike && inUpperZone && yNorm > 0.14 && bLin >= rLin * 0.78 {
+                    // Detect clean sky pixels (rejecting skin/hair/face & warm indoor walls/ceilings)
+                    let nx = (Double(px) / Double(max(1, pairsW - 1))) * 2.0 - 1.0
+                    let ny = (Double(py) / Double(max(1, pairsH - 1))) * 2.0 - 1.0
+                    let isSkinOrWarm = (cr > 0.028 && cb < 0.015) || (rLin > bLin * 1.02)
+                    if isFront && abs(nx) < 0.55 && abs(ny) < 0.55 {
+                        centerSampleCount += 1
+                        if isSkinOrWarm || yNorm < 0.22 {
+                            centerFaceOrDarkCount += 1
+                        }
+                    }
+                    let inUpperZone = isFront || (Double(py) < Double(pairsH) * 0.68)
+                    if !isSkinOrWarm && inUpperZone && yNorm > 0.18 && bLin >= rLin * 1.02 {
                         skyCount += 1
                         skyRSum += rLin
                         skyBSum += bLin
-                        let nx = (Double(px) / Double(max(1, pairsW - 1))) * 2.0 - 1.0
-                        let ny = (Double(py) / Double(max(1, pairsH - 1))) * 2.0 - 1.0
                         let wgt = lum * lum
                         dipoleX += wgt * nx
                         dipoleY += wgt * (-ny)
@@ -699,7 +736,8 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         let evBase = log2(1.0 / max(1e-6, expSec * (iso / 100.0)))
         let ev100 = evBase + log2(max(1e-4, meanLin * 4.5))
         let bOverR = skyRSum > 1e-5 ? min(2.6, max(0.6, skyBSum / skyRSum)) : 1.0
-        let skyFrac = Double(skyCount) / Double(totalPairs)
+        let faceBlocked = isFront && centerSampleCount > 20 && (Double(centerFaceOrDarkCount) / Double(centerSampleCount) > 0.18)
+        let skyFrac = faceBlocked ? 0.0 : (Double(skyCount) / Double(totalPairs))
         let dipMag = dipoleW > 1e-6 ? hypot(dipoleX, dipoleY) / dipoleW : 0.0
         let dipSnr = min(9.9, dipMag * 11.5)
         let sunBearing = atan2(dipoleX, dipoleY)
@@ -732,7 +770,10 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             bayerU16LE: bayerData,
             fullDngData: nil,
             source: isFront ? .frontTrueDepth : backSourceKind,
-            gyroNormRadS: curGyro
+            gyroNormRadS: curGyro,
+            iso: iso,
+            exposureSec: expSec,
+            ev100: ev100
         )
 
         // Back-camera Google-Maps-Live-View VIO feature corners, skyline horizon row, and 640px web VIO grayscale
@@ -844,7 +885,13 @@ extension OpticsCaptureEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
             if now - lastUiPushMono >= 0.12 {
                 lastUiPushMono = now
                 let cgImg = Self.makeCgImage(rgba: previewRgba, width: pairsW, height: pairsH)
-                let frontChosen = dualSnap && (fSnapshot.skyFraction + max(0, upSnap[2]) * 0.55 > skyFrac + max(0, -upSnap[2]) * 0.55 + 0.08)
+                let frontChosen = dualSnap
+                    && upSnap.count == 3
+                    && upSnap[2] > 0.45
+                    && fSnapshot.ev100 >= 8.8
+                    && fSnapshot.skyFraction >= 0.58
+                    && skyFrac < 0.35
+                    && (fSnapshot.skyFraction + max(0, upSnap[2]) * 0.45 > skyFrac + max(0, -upSnap[2]) * 0.55 + 0.12)
                 let activeStats = frontChosen ? fSnapshot : StreamStats(
                     ev100: ev100,
                     blueRedRatio: bOverR,

@@ -1,7 +1,9 @@
 #!/bin/zsh
 # Build signed SkySolve.app and overwrite-install + launch on iPhone 15 Pro (USB or Wi-Fi).
-# Usage on Mac:    cd ~/SkySolve/ios && ./deploy-device.sh
-# Usage from host: ssh -t imma@192.168.101.21 "cd ~/SkySolve/ios && ./deploy-device.sh"
+# Usage on Mac:              cd ~/SkySolve/ios && ./deploy-device.sh
+# Usage via interactive SSH: ssh -t imma@192.168.101.21 "cd ~/SkySolve/ios && ./deploy-device.sh"
+# Usage from headless host (opens keychain prompt directly on Mac desktop):
+#   ssh -o BatchMode=yes imma@192.168.101.21 "osascript -e 'tell application \"Terminal\"' -e 'activate' -e 'do script \"cd ~/SkySolve/ios && ./deploy-device.sh\"' -e 'end tell'"
 set -euo pipefail
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:$HOME/bin:$PATH"
 

@@ -10,9 +10,12 @@ use crate::{
     mat,
     nmea::{format_nmea, GnssReport, NmeaBlock},
     pack::ImuRecord,
-    perception::{extract_imu_features, MotionRegime, Perception, PerceptionMode},
-    raw::integrate_gyro_rotation,
-    sky::{CelestialFix, ClockPrior},
+    perception::{
+        extract_imu_features, sky_bin_direction, MotionRegime, Perception, PerceptionMode,
+        SKY_AZ_SECTORS, SKY_BINS, SKY_EL_RINGS,
+    },
+    raw::{integrate_gyro_rotation, SkyDomeSun},
+    sky::{cam_ray_to_device, CelestialFix, ClockPrior},
     vision::{extract_features, hamming_256, Camera, Fix as VisualFix, Key as FeatureKey},
     Res, M, V,
 };
@@ -356,6 +359,25 @@ pub struct PntSolution {
     pub nmea: NmeaBlock,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct PanoSkyBin {
+    dir_mag_enu: [f64; 3],
+    abs_cie_rad: f64,
+    rb_ratio: f64,
+    has_abs_rad: bool,
+    weight: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct EpochSensors {
+    pub up_dev: V,
+    pub up_sigma_rad: f64,
+    pub mag_dev_ut: Option<[f64; 3]>,
+    pub compass_mag_az_deg: Option<[f64; 2]>,
+    pub pressure_hpa: Option<f64>,
+    pub temp_c: Option<f64>,
+}
+
 pub struct NavigationFilter {
     pub clock: DisciplinedClock,
     pub vo: VisualOdometry,
@@ -382,6 +404,8 @@ pub struct NavigationFilter {
 
     p: SMatrix<f64, 15, 15>,
     imu_ring: Vec<ImuRecord>,
+    pano_bins: [PanoSkyBin; SKY_BINS],
+    last_pano_mono: Option<f64>,
     current_regime: MotionRegime,
     speed_prior_mps: f64,
     sources_used: usize,
@@ -427,6 +451,8 @@ impl NavigationFilter {
             qnh_hpa: 1013.25,
             p,
             imu_ring: Vec::with_capacity(256),
+            pano_bins: [PanoSkyBin::default(); SKY_BINS],
+            last_pano_mono: None,
             current_regime: MotionRegime::Stationary,
             speed_prior_mps: 0.0,
             sources_used: 0,
@@ -438,6 +464,17 @@ impl NavigationFilter {
         let mode = self.mode;
         *self = Self::new();
         self.mode = mode;
+    }
+
+    /// Returns body/device-frame (`+X right, +Y top, +Z out-of-screen`) gyro trace.
+    pub fn device_gyro_trace(&self) -> Vec<(f64, [f64; 3])> {
+        self.imu_ring
+            .iter()
+            .map(|s| {
+                let wb = V::from(s.gyro) - self.gyro_bias;
+                (s.mono, wb.into())
+            })
+            .collect()
     }
 
     /// Returns camera-frame (`+X right, +Y down, +Z forward`) gyro trace for `raw::stack_burst` & `VisualOdometry`.
@@ -466,6 +503,270 @@ impl NavigationFilter {
             }
         }
         (V::new(0.0, 1.0, 0.0), 0.05)
+    }
+
+    /// Synchronizes gravity `up_dev`, 3-axis magnetometer `mag_ut`, compass heading, and barometer
+    /// directly to the stacked burst reference epoch `t_ref` (`frame_times[0]`) via gyro derotation.
+    pub fn sensors_at_epoch(
+        &self,
+        t_ref: f64,
+        fallback_up: Option<[f64; 3]>,
+        fallback_mag: Option<[f64; 3]>,
+        fallback_compass: Option<[f64; 2]>,
+        fallback_pressure: Option<f64>,
+        fallback_temp: Option<f64>,
+    ) -> EpochSensors {
+        let dev_gyro = self.device_gyro_trace();
+
+        let (up_dev, up_sigma_rad) = if self.attitude_init {
+            let (u_now, sig) = self.filtered_up_device(fallback_up);
+            if let Some(t_last) = self.last_imu_mono {
+                if (t_last - t_ref).abs() <= 3.0 && !dev_gyro.is_empty() {
+                    let r_last_to_ref = integrate_gyro_rotation(&dev_gyro, t_last, t_ref);
+                    ((r_last_to_ref * u_now).normalize(), sig)
+                } else {
+                    (u_now, sig)
+                }
+            } else {
+                (u_now, sig)
+            }
+        } else {
+            self.filtered_up_device(fallback_up)
+        };
+
+        // Derotate and average all valid magnetometer samples within +-1.25s of `t_ref` into the `t_ref` frame
+        let mut mag_acc = V::zeros();
+        let mut mag_w = 0.0;
+        for s in &self.imu_ring {
+            if let Some(m_arr) = s.mag_ut {
+                let dt = (s.mono - t_ref).abs();
+                if dt <= 1.25 {
+                    let mv = V::from(m_arr);
+                    if (12.0..95.0).contains(&mv.norm()) {
+                        let r_s_to_ref = integrate_gyro_rotation(&dev_gyro, s.mono, t_ref);
+                        let w = 1.0 / (1.0 + (dt / 0.25).powi(2));
+                        mag_acc += (r_s_to_ref * mv) * w;
+                        mag_w += w;
+                    }
+                }
+            }
+        }
+        let mag_dev_ut = if mag_w > 0.2 {
+            Some((mag_acc / mag_w).into())
+        } else {
+            fallback_mag
+        };
+
+        // Pick compass sample nearest `t_ref` (before falling back to latest)
+        let compass_mag_az_deg = self
+            .imu_ring
+            .iter()
+            .filter_map(|s| s.compass_deg.map(|c| ((s.mono - t_ref).abs(), c)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .and_then(|(dt, c)| if dt <= 1.5 { Some(c) } else { None })
+            .or(fallback_compass);
+
+        let pressure_hpa = self
+            .imu_ring
+            .iter()
+            .rev()
+            .find_map(|s| s.pressure_hpa)
+            .or(fallback_pressure);
+        let temp_c = self
+            .imu_ring
+            .iter()
+            .rev()
+            .find_map(|s| s.temp_c)
+            .or(fallback_temp);
+
+        EpochSensors {
+            up_dev,
+            up_sigma_rad,
+            mag_dev_ut,
+            compass_mag_az_deg,
+            pressure_hpa,
+            temp_c,
+        }
+    }
+
+    /// Accumulates clean sky bins into a persistent 360° Magnetic-ENU panoramic sky dome
+    /// and fuses panoramic multi-heading solar direction with the single-burst estimate.
+    pub fn accumulate_and_refine_sky_dome(
+        &mut self,
+        mono: f64,
+        sd: &SkyDomeSun,
+        up_dev: V,
+        mag_dev_ut: Option<[f64; 3]>,
+    ) -> (V, f64) {
+        let single_dev = cam_ray_to_device(V::from(sd.ray_cam));
+        let single_sig = sd.sigma_rad;
+
+        let Some(b_ut) = mag_dev_ut else {
+            return (single_dev, single_sig);
+        };
+        let b_vec = V::from(b_ut);
+        if !(14.0..95.0).contains(&b_vec.norm()) || sd.clean_bins.is_empty() {
+            return (single_dev, single_sig);
+        }
+        let Some(n_mag) = (b_vec - up_dev * b_vec.dot(&up_dev)).try_normalize(1e-5) else {
+            return (single_dev, single_sig);
+        };
+        let e_mag = n_mag.cross(&up_dev).normalize();
+
+        // Exponential recency decay on stored panoramic bins (half-life ~ 62s)
+        if let Some(t_prev) = self.last_pano_mono {
+            let dt = (mono - t_prev).max(0.0);
+            if dt > 300.0 {
+                self.pano_bins = [PanoSkyBin::default(); SKY_BINS];
+            } else if dt > 0.05 {
+                let decay = (-dt / 90.0).exp();
+                for bin in &mut self.pano_bins {
+                    bin.weight *= decay;
+                    if bin.weight < 0.03 {
+                        *bin = PanoSkyBin::default();
+                    }
+                }
+            }
+        }
+        self.last_pano_mono = Some(mono);
+
+        let has_abs = sd.radiance_scale.is_some();
+        let rad_scale = sd.radiance_scale.unwrap_or(1.0);
+
+        for cb in &sd.clean_bins {
+            let r_dev = cam_ray_to_device(V::from(cb.ray_cam));
+            let u = r_dev.dot(&up_dev).clamp(-1.0, 1.0);
+            let el_deg = u.asin().to_degrees();
+            if !(6.0..86.0).contains(&el_deg) {
+                continue;
+            }
+            let e = r_dev.dot(&e_mag);
+            let n = r_dev.dot(&n_mag);
+            let az_rad = e.atan2(n).rem_euclid(std::f64::consts::TAU);
+
+            let el_i = (((el_deg - 6.0) / 80.0) * SKY_EL_RINGS as f64)
+                .floor()
+                .clamp(0.0, (SKY_EL_RINGS - 1) as f64) as usize;
+            let az_i = ((az_rad / std::f64::consts::TAU) * SKY_AZ_SECTORS as f64)
+                .floor()
+                .clamp(0.0, (SKY_AZ_SECTORS - 1) as f64) as usize;
+            let idx = el_i * SKY_AZ_SECTORS + az_i;
+
+            let w_new = cb.weight.clamp(0.05, 1.0);
+            let cur = &mut self.pano_bins[idx];
+            // Only merge calibrated radiance with calibrated radiance (never mix uncalibrated AE scales)
+            if cur.weight > 0.02 && cur.has_abs_rad == has_abs {
+                let w_tot = (cur.weight + w_new).min(3.5);
+                let alpha = w_new / (cur.weight + w_new);
+                let dir = (V::from(cur.dir_mag_enu) * (1.0 - alpha) + V::new(e, n, u) * alpha)
+                    .try_normalize(1e-6)
+                    .unwrap_or_else(|| sky_bin_direction(el_i, az_i));
+                cur.dir_mag_enu = dir.into();
+                if has_abs {
+                    cur.abs_cie_rad =
+                        cur.abs_cie_rad * (1.0 - alpha) + (cb.cie_radiance * rad_scale) * alpha;
+                }
+                cur.rb_ratio = cur.rb_ratio * (1.0 - alpha) + cb.rb_ratio * alpha;
+                cur.weight = w_tot;
+            } else {
+                cur.dir_mag_enu = V::new(e, n, u).normalize().into();
+                cur.abs_cie_rad = cb.cie_radiance * rad_scale;
+                cur.rb_ratio = cb.rb_ratio;
+                cur.has_abs_rad = has_abs;
+                cur.weight = w_new;
+            }
+        }
+
+        // Check if panoramic sky dome spans multiple headings (>= 20 bins and >= 5 distinct azimuth sectors)
+        let mut active = Vec::with_capacity(SKY_BINS);
+        let mut az_mask = 0u16;
+        for idx in 0..SKY_BINS {
+            let b = &self.pano_bins[idx];
+            if b.weight >= 0.15 {
+                active.push(*b);
+                az_mask |= 1u16 << (idx % SKY_AZ_SECTORS);
+            }
+        }
+        let n_sectors = az_mask.count_ones() as usize;
+        if active.len() < 18 || n_sectors < 5 || (active.len() as f64) <= (sd.clean_bins.len() as f64) * 1.25 {
+            return (single_dev, single_sig);
+        }
+
+        let all_abs = active.iter().all(|b| b.has_abs_rad);
+        let mut w_tot = 0.0;
+        let mut m_rad = 0.0;
+        let mut m_rb = 0.0;
+        for b in &active {
+            w_tot += b.weight;
+            m_rad += b.weight * (b.abs_cie_rad.max(1e-6)).ln();
+            m_rb += b.weight * b.rb_ratio;
+        }
+        if w_tot <= 0.5 {
+            return (single_dev, single_sig);
+        }
+        m_rad /= w_tot;
+        m_rb /= w_tot;
+        let (mut v_rad, mut v_rb) = (1e-6, 1e-6);
+        for b in &active {
+            v_rad += b.weight * ((b.abs_cie_rad.max(1e-6)).ln() - m_rad).powi(2);
+            v_rb += b.weight * (b.rb_ratio - m_rb).powi(2);
+        }
+        let std_rad = (v_rad / w_tot).sqrt().max(0.03);
+        let std_rb = (v_rb / w_tot).sqrt().max(0.015);
+
+        // Fit 3D Sun direction in Magnetic-ENU `(East_mag, North_mag, Up)` over the panoramic dome
+        let mut best_s = V::new(0.0, 0.0, 0.6);
+        let mut best_score = f64::NEG_INFINITY;
+        for k in 0..96 {
+            let z = -0.10 + 1.09 * (k as f64 + 0.5) / 96.0;
+            let r = (1.0 - z * z).max(0.0).sqrt();
+            let phi = k as f64 * 2.399963229728653;
+            let s_cand = V::new(r * phi.cos(), r * phi.sin(), z);
+
+            let mut mf = 0.0;
+            for b in &active {
+                let cg = V::from(b.dir_mag_enu).dot(&s_cand).clamp(-1.0, 1.0);
+                let f = 0.59 * (-1.40 * cg.acos()).exp() + 0.41 * cg;
+                mf += b.weight * f;
+            }
+            mf /= w_tot;
+            let mut vf = 1e-6;
+            let mut corr_sum = 0.0;
+            for b in &active {
+                let cg = V::from(b.dir_mag_enu).dot(&s_cand).clamp(-1.0, 1.0);
+                let f = 0.59 * (-1.40 * cg.acos()).exp() + 0.41 * cg;
+                vf += b.weight * (f - mf).powi(2);
+                let z_obs = if all_abs {
+                    0.65 * (((b.abs_cie_rad.max(1e-6)).ln() - m_rad) / std_rad)
+                        + 0.35 * ((b.rb_ratio - m_rb) / std_rb)
+                } else {
+                    (b.rb_ratio - m_rb) / std_rb
+                };
+                corr_sum += b.weight * z_obs * (f - mf);
+            }
+            let corr = corr_sum / (w_tot * (vf / w_tot).sqrt().max(1e-4));
+            if corr > best_score {
+                best_score = corr;
+                best_s = s_cand;
+            }
+        }
+
+        if best_score < 0.22 {
+            return (single_dev, single_sig);
+        }
+
+        let pano_dev = (e_mag * best_s.x + n_mag * best_s.y + up_dev * best_s.z).normalize();
+        let sector_span = (n_sectors as f64 / SKY_AZ_SECTORS as f64).clamp(0.25, 1.0);
+        let pano_sig = (0.045 + 0.20 * (1.0 - best_score.clamp(0.0, 0.95)) / sector_span.sqrt())
+            .clamp(0.04, 0.38);
+
+        let w_s = 1.0 / (single_sig * single_sig).max(1e-4);
+        let w_p = 1.0 / (pano_sig * pano_sig).max(1e-4);
+        let fused_dev = (single_dev * w_s + pano_dev * w_p)
+            .try_normalize(1e-6)
+            .unwrap_or(pano_dev);
+        let fused_sig = (1.0 / (w_s + w_p)).sqrt().clamp(0.025, single_sig);
+        (fused_dev, fused_sig)
     }
 
     fn apply_error_state(&mut self, dx: &SVector<f64, 15>) {

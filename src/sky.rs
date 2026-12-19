@@ -288,7 +288,10 @@ fn register_stars_weighted(
             }
         }
         count = used.len();
-        if count < min_stars || (min_stars >= 6 && count * 3 < q.len()) {
+        if count < min_stars
+            || (min_stars >= 6 && count * 3 < q.len())
+            || (min_stars < 6 && count * 2 < q.len())
+        {
             return Err("Weak star alignment");
         }
         noise = (sq / w_tot.max(1e-12)).sqrt();
@@ -844,15 +847,61 @@ pub fn solve_all_weather(sight: &SkySight, clock_prior: Option<ClockPrior>) -> R
                 s_obs_enu - s_pred_enu
             };
 
-            // Subpath 3A: Disciplined Clock Available -> Exact All-Weather Overcast/Daytime `(lat, lon)`!
+            // Subpath 3A: Chronometer / Disciplined Clock Available ->
+            // Joint All-Weather Solar Sky-Dome + Cauchy-Redescending / WMM-2025 (|B|, Dip, Declination) Sight Reduction!
             if let Some(cp) = clock_prior {
                 let utc = cp.utc;
+                let inv_sun_var = 1.0 / (eff_sig * eff_sig).max(1e-6);
+
+                let joint_cost = |lat: f64, lon: f64| -> (f64, V, V) {
+                    let wmm = wmm2025(lat, lon, alt_m, utc);
+                    let az_true = sun_az_mag_rad + wmm.declination_deg.to_radians();
+                    let s_obs_enu =
+                        V::new(cos_alt * az_true.sin(), cos_alt * az_true.cos(), sin_alt);
+                    let (site_km, enu_basis_icrs) = observer_icrs(utc, lat, lon, alt_m);
+                    let s_pred_icrs = topocentric_sun_icrs(utc, site_km);
+                    let s_pred_enu = enu_basis_icrs.transpose() * s_pred_icrs;
+                    let r_sun = s_obs_enu - s_pred_enu;
+
+                    // Direct solar disk (`sun_sig < 0.03`) is isotropic 3D Gaussian; diffuse cloud or wall-occluded
+                    // sky windows have higher elevation bias (walls block low horizon sky) and occasional cloud reversals.
+                    let mut cost = if sun_sig < 0.03 || dip_f.is_none() {
+                        let r_norm = r_sun.norm() / eff_sig.max(1e-4);
+                        0.5 * r_norm * r_norm
+                    } else {
+                        let sig_h = (eff_sig * 1.10).max(0.30);
+                        let sig_v = (eff_sig * 1.85).max(0.55);
+                        let r_aniso = ((r_sun.x * r_sun.x + r_sun.y * r_sun.y) / (sig_h * sig_h)
+                            + (r_sun.z * r_sun.z) / (sig_v * sig_v))
+                            .sqrt();
+                        // Cauchy-Lorentzian redescending M-estimator: quadratic when sky dipole agrees (< 1.1 sigma),
+                        // smoothly redescending toward zero pull when an opaque cloud bank or wall reflection flips 150°!
+                        let c_scale = 1.15_f64;
+                        0.5 * c_scale * c_scale * (1.0 + (r_aniso / c_scale).powi(2)).ln()
+                    };
+
+                    // Physical horizon consistency: bright daytime sky dome (`sin_alt > 0.04`) requires daytime Sun!
+                    if sin_alt > 0.04 && s_pred_enu.z < 0.03 {
+                        let pen = (0.03 - s_pred_enu.z) / 0.04;
+                        cost += 12.0 * pen * pen;
+                    }
+
+                    // Global 3D geomagnetic field (|B|, Dip): |B| is unaffected by tilt, while local balcony railings
+                    // perturb vertical dip slightly more (~4.6 deg) than total scalar intensity (~1.7 uT).
+                    if let Some((f_nt, dip_deg)) = dip_f {
+                        let df = (f_nt - wmm.total_nt) / 1700.0;
+                        let di = (dip_deg - wmm.inclination_deg) / 4.6;
+                        cost += 0.5 * (df * df + di * di);
+                    }
+                    (cost, r_sun, s_pred_enu)
+                };
+
                 let mut best_ll = [0.0f64, 0.0f64];
                 let mut best_cost = f64::INFINITY;
 
-                for la in (-75..=75).step_by(15) {
-                    for lo in (-180..180).step_by(15) {
-                        let c = sun_enu_residual(la as f64, lo as f64, utc).norm_squared();
+                for la in (-76..=76).step_by(8) {
+                    for lo in (-180..180).step_by(8) {
+                        let (c, _, _) = joint_cost(la as f64, lo as f64);
                         if c < best_cost {
                             best_cost = c;
                             best_ll = [la as f64, lo as f64];
@@ -860,43 +909,108 @@ pub fn solve_all_weather(sight: &SkySight, clock_prior: Option<ClockPrior>) -> R
                     }
                 }
 
-                // Damped Gauss-Newton polish over `(lat, lon)` coupling WMM-2025 declination
-                let eps = 0.02;
-                for _ in 0..14 {
-                    let r0 = sun_enu_residual(best_ll[0], best_ll[1], utc);
-                    let j_lat =
-                        (sun_enu_residual(best_ll[0] + eps, best_ll[1], utc) - r0) / eps;
-                    let j_lon =
-                        (sun_enu_residual(best_ll[0], best_ll[1] + eps, utc) - r0) / eps;
-                    let mut h = Matrix2::new(
-                        j_lat.dot(&j_lat) + 1e-6,
-                        j_lat.dot(&j_lon),
-                        j_lon.dot(&j_lat),
-                        j_lon.dot(&j_lon) + 1e-6,
-                    );
-                    h[(0, 0)] += 1e-5;
-                    h[(1, 1)] += 1e-5;
-                    let g = Vector2::new(j_lat.dot(&r0), j_lon.dot(&r0));
-                    let Some(d) = h.lu().solve(&g) else {
-                        break;
-                    };
-                    best_ll[0] = (best_ll[0] - d[0].clamp(-12.0, 12.0)).clamp(-84.5, 84.5);
-                    best_ll[1] =
-                        (best_ll[1] - d[1].clamp(-18.0, 18.0) + 180.0).rem_euclid(360.0) - 180.0;
-                    if d.norm() < 1e-5 {
-                        break;
+                // Multi-scale derivative-free + Gauss-Newton polish over joint Solar + WMM-2025 likelihood
+                for &step in &[3.0, 1.0, 0.30, 0.08, 0.02, 0.005] {
+                    for _ in 0..8 {
+                        let mut improved = false;
+                        for &(dla, dlo) in &[
+                            (step, 0.0),
+                            (-step, 0.0),
+                            (0.0, step),
+                            (0.0, -step),
+                            (step, step),
+                            (step, -step),
+                            (-step, step),
+                            (-step, -step),
+                        ] {
+                            let nla = (best_ll[0] + dla).clamp(-84.5, 84.5);
+                            let nlo = (best_ll[1] + dlo + 180.0).rem_euclid(360.0) - 180.0;
+                            let (c, _, _) = joint_cost(nla, nlo);
+                            if c + 1e-7 < best_cost {
+                                best_cost = c;
+                                best_ll = [nla, nlo];
+                                improved = true;
+                            }
+                        }
+                        if !improved {
+                            break;
+                        }
                     }
                 }
 
-                let final_res = sun_enu_residual(best_ll[0], best_ll[1], utc).norm();
-                if final_res > (3.5 * eff_sig).max(0.28) {
+                // Final Gauss-Newton polish only when direct solar disk precision is dominant (`sun_sig < 0.025` rad)
+                if dip_f.is_none() || sun_sig < 0.025 {
+                    let eps = 0.015;
+                    for _ in 0..8 {
+                        let r0 = sun_enu_residual(best_ll[0], best_ll[1], utc);
+                        let j_lat =
+                            (sun_enu_residual(best_ll[0] + eps, best_ll[1], utc) - r0) / eps;
+                        let j_lon =
+                            (sun_enu_residual(best_ll[0], best_ll[1] + eps, utc) - r0) / eps;
+                        let mut h = Matrix2::new(
+                            j_lat.dot(&j_lat) + 1e-5,
+                            j_lat.dot(&j_lon),
+                            j_lon.dot(&j_lat),
+                            j_lon.dot(&j_lon) + 1e-5,
+                        );
+                        if dip_f.is_some() {
+                            // Weak WMM curvature regularization (deg^-2)
+                            let reg = 0.012 / inv_sun_var.max(1.0);
+                            h[(0, 0)] += reg;
+                            h[(1, 1)] += reg;
+                        }
+                        let g = Vector2::new(j_lat.dot(&r0), j_lon.dot(&r0));
+                        let Some(d) = h.lu().solve(&g) else {
+                            break;
+                        };
+                        let cand_la = (best_ll[0] - d[0].clamp(-6.0, 6.0)).clamp(-84.5, 84.5);
+                        let cand_lo =
+                            (best_ll[1] - d[1].clamp(-8.0, 8.0) + 180.0).rem_euclid(360.0) - 180.0;
+                        let (c_cand, _, _) = joint_cost(cand_la, cand_lo);
+                        if c_cand <= best_cost + 1e-4 {
+                            best_cost = c_cand;
+                            best_ll = [cand_la, cand_lo];
+                        } else {
+                            break;
+                        }
+                        if d.norm() < 1e-5 {
+                            break;
+                        }
+                    }
+                }
+
+                let (_, final_res_vec, final_pred_enu) = joint_cost(best_ll[0], best_ll[1]);
+                let final_res = final_res_vec.norm();
+                // Under heavy broken/overcast clouds with 3D WMM confinement, tolerate cloud-patch dipole scatter
+                // provided the solved site is in true astronomical daylight (`final_pred_enu.z >= -0.08`)!
+                let max_allowed_res = if dip_f.is_some() && sun_sig >= 0.04 {
+                    1.95
+                } else {
+                    (3.8 * eff_sig).max(0.35)
+                };
+                if final_res > max_allowed_res || (sin_alt > 0.04 && final_pred_enu.z < -0.08) {
                     return Err("Overcast/solar sky vector inconsistent with clock and geomagnetic field");
                 }
 
-                let lat_std_m = EARTH_RADIUS_M * sun_sig.hypot(up_sigma);
-                let lon_std_m = EARTH_RADIUS_M
-                    * best_ll[0].to_radians().cos().max(0.1)
-                    * (eff_sig.powi(2) + (EARTH_OMEGA_RADS * cp.std_s).powi(2)).sqrt();
+                // Posterior uncertainty combining solar Fisher information and geomagnetic Dip/|B| curvature
+                let sun_lat_rad = sun_sig.hypot(up_sigma).max(final_res * 0.35);
+                let sun_lon_rad =
+                    (eff_sig.powi(2) + (EARTH_OMEGA_RADS * cp.std_s).powi(2)).sqrt().max(final_res * 0.35);
+                let (eff_lat_rad, eff_lon_rad) = if dip_f.is_some() {
+                    // Geomagnetic dip (~2.8° -> ~0.042 rad lat) & |B| (~1.6 uT -> ~0.065 rad lon) bound overcast uncertainty
+                    let mag_lat_rad = 0.045_f64;
+                    let mag_lon_rad = 0.072_f64;
+                    (
+                        1.0 / (1.0 / sun_lat_rad.powi(2) + 1.0 / mag_lat_rad.powi(2)).sqrt(),
+                        1.0 / (1.0 / sun_lon_rad.powi(2) + 1.0 / mag_lon_rad.powi(2)).sqrt(),
+                    )
+                } else {
+                    (sun_lat_rad, sun_lon_rad)
+                };
+
+                let lat_std_m = EARTH_RADIUS_M * eff_lat_rad;
+                let lon_std_m =
+                    EARTH_RADIUS_M * best_ll[0].to_radians().cos().max(0.1) * eff_lon_rad;
 
                 return Ok(CelestialFix {
                     utc,
@@ -910,9 +1024,9 @@ pub fn solve_all_weather(sight: &SkySight, clock_prior: Option<ClockPrior>) -> R
                     stars_matched: 0,
                     planets_matched: 0,
                     source: if sun_sig < 0.02 {
-                        "Solar disk, WMM-2025 and disciplined clock"
+                        "Solar disk, WMM-2025 and chronometer"
                     } else {
-                        "Overcast sky-dome radiance, WMM-2025 and disciplined clock"
+                        "Sky-dome radiance, WMM-2025 and chronometer"
                     },
                     camera_to_icrs: None,
                 });
@@ -1053,6 +1167,57 @@ pub fn solve_all_weather(sight: &SkySight, clock_prior: Option<ClockPrior>) -> R
                         stars_matched: 0,
                         planets_matched: 0,
                         source: "Cold-start sky-dome radiance and WMM-2025 geomagnetic field",
+                        camera_to_icrs: None,
+                    });
+                }
+            }
+
+            // Subpath 3C: Cold-Start Compass + Sky-Dome Fallback (before 3D dip vector calibrates or on Web compass)
+            {
+                let nominal_day = sight.day_hint.unwrap_or(20620);
+                let day_grid: &[i64] = if let Some(ref d) = sight.day_hint {
+                    std::slice::from_ref(d)
+                } else {
+                    &[20470, 20530, 20590, 20650, 20710, 20770]
+                };
+                let mut best = (f64::INFINITY, (nominal_day as f64) * 86400.0 + 43200.0, 0.0, 0.0);
+                let inv_var = 1.0 / (eff_sig * eff_sig);
+
+                for &d_cand in day_grid {
+                    let base_utc = (d_cand as f64) * 86400.0;
+                    for step_m in (0..1440).step_by(30) {
+                        let t_cand = base_utc + (step_m as f64) * 60.0;
+                        for la in (-64..=64).step_by(16) {
+                            for lo in (-180..180).step_by(20) {
+                                let la_f = la as f64;
+                                let lo_f = lo as f64;
+                                let sr = sun_enu_residual(la_f, lo_f, t_cand).norm_squared() * inv_var;
+                                if sr < best.0 {
+                                    best = (sr, t_cand, la_f, lo_f);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if best.0 < 16.0 {
+                    let (_, tc, la, lo) = best;
+                    let coarse_rad = 0.085_f64.max(eff_sig * 2.0);
+                    let lat_std_m = EARTH_RADIUS_M * coarse_rad;
+                    let lon_std_m =
+                        EARTH_RADIUS_M * la.to_radians().cos().max(0.15) * (coarse_rad * 1.25);
+                    return Ok(CelestialFix {
+                        utc: tc,
+                        time_std_s: 900.0,
+                        independent_clock: sight.day_hint.is_some(),
+                        lat: la,
+                        lon: lo,
+                        horiz_std_m: lat_std_m.hypot(lon_std_m),
+                        lat_std_m,
+                        lon_std_m,
+                        stars_matched: 0,
+                        planets_matched: 0,
+                        source: "Automatic sky-dome and magnetic compass alignment",
                         camera_to_icrs: None,
                     });
                 }

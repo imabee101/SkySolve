@@ -19,12 +19,16 @@ enum SkyPackEncoder {
             let a = s.accel.count == 3 ? [-s.accel[0], s.accel[1], -s.accel[2]] : s.accel
             let g = s.gyro.count == 3 ? [-s.gyro[0], s.gyro[1], -s.gyro[2]] : s.gyro
             let m = (s.mag_ut?.count == 3) ? [-s.mag_ut![0], s.mag_ut![1], -s.mag_ut![2]] : s.mag_ut
+            let c: [Double]? = {
+                guard let cd = s.compass_deg, cd.count == 2 else { return s.compass_deg }
+                return [(cd[0] + 180.0).truncatingRemainder(dividingBy: 360.0), cd[1]]
+            }()
             return MotionSensorHub.ImuSample(
                 mono: s.mono,
                 accel: a,
                 gyro: g,
                 mag_ut: m,
-                compass_deg: s.compass_deg,
+                compass_deg: c,
                 pressure_hpa: s.pressure_hpa,
                 temp_c: s.temp_c
             )
@@ -80,6 +84,10 @@ enum SkyPackEncoder {
             "black_level": Int(first.blackLevel),
             "frame_times": frames.map(\.monoTimestamp),
             "imu": imuDicts,
+            "capture_utc_s": Date().timeIntervalSince1970,
+            "iso": first.iso,
+            "exposure_s": first.exposureSec,
+            "ev100": first.ev100,
         ]
 
         let headerJson = try JSONSerialization.data(withJSONObject: headerObj, options: [])

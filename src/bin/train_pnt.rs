@@ -228,15 +228,17 @@ fn generate_sky_scene(seed: u64) -> SkyScene {
                 }
             }
 
-            // Building / tree canopy silhouette
+            // Building / tree canopy silhouette OR shaded blue-lit concrete wall OR overhead balcony overhang
             let az_ang = d.y.atan2(d.x).rem_euclid(std::f64::consts::TAU);
             let daz = ((az_ang - b_az + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
                 - std::f64::consts::PI)
                 .abs();
-            if has_building && daz < b_half_w && d.z < b_max_el {
-                r_ch = twilight_scale * b_albedo * (0.7 + 0.25 * rng.f64());
-                b_ch = r_ch * rng.range(0.65, 0.98); // Non-Rayleigh neutral/warm surface
-                bin_tex = rng.range(0.55, 1.4);
+            let under_overhang = has_building && b_albedo < 0.35 && daz < b_half_w * 0.7 && d.z > 0.78;
+            if (has_building && daz < b_half_w && d.z < b_max_el) || under_overhang {
+                r_ch = twilight_scale * b_albedo * (0.65 + 0.30 * rng.f64());
+                // Include both warm sunlit brick/foliage (0.60..0.98) AND blue-skylight-shaded urban walls (1.05..1.42)!
+                b_ch = r_ch * rng.range(0.60, 1.42);
+                bin_tex = rng.range(0.08, 1.4);
                 clean_sky = 0.0;
             }
 
@@ -1178,9 +1180,10 @@ fn ingest_real_skypacks(
     use skysolve::{
         ephemeris::{observer_icrs, topocentric_sun_icrs},
         geophys::{refract_ray, wmm2025},
+        nav::NavigationFilter,
         pack::decode_offline_with_eval,
         perception::gravity_basis,
-        raw::{stack_burst, LinearImage},
+        raw::{solve_sky_dome_with_exposure, stack_burst, LinearImage, SkyExposureMeta},
     };
     let Ok(entries) = fs::read_dir(dir) else {
         return (0, 0, 0);
@@ -1237,11 +1240,22 @@ fn ingest_real_skypacks(
         let Some(last_imu) = hdr.imu.last() else {
             continue;
         };
-        let a_vec = V::from(last_imu.accel);
-        if a_vec.norm() < 6.0 {
-            continue;
-        }
-        let up_dev = a_vec.normalize();
+        let mut nav = NavigationFilter::new();
+        nav.ingest_imu(&hdr.imu);
+        let t_ref = hdr
+            .frame_times
+            .first()
+            .copied()
+            .unwrap_or(last_imu.mono);
+        let ep = nav.sensors_at_epoch(
+            t_ref,
+            Some(last_imu.accel),
+            last_imu.mag_ut,
+            last_imu.compass_deg,
+            last_imu.pressure_hpa,
+            last_imu.temp_c,
+        );
+        let up_dev = ep.up_dev;
         let up_cam = V::new(up_dev.x, -up_dev.y, -up_dev.z);
 
         let bpf = hdr.bytes_per_frame();
@@ -1264,40 +1278,59 @@ fn ingest_real_skypacks(
         if frames.is_empty() {
             continue;
         }
-        let gyro_cam: Vec<(f64, [f64; 3])> = hdr
-            .imu
-            .iter()
-            .map(|s| (s.mono, [s.gyro[0], -s.gyro[1], -s.gyro[2]]))
-            .collect();
-        let Ok(stacked) = stack_burst(&frames, hdr.cam, &hdr.frame_times, &gyro_cam) else {
+        let Ok(stacked) = stack_burst(&frames, hdr.cam, &hdr.frame_times, &nav.camera_gyro_trace()) else {
             continue;
         };
+
+        // Screen capture through our outdoor/overhang/building sky segmenter:
+        // skips indoor ceilings/selfies & marks real building/wall/finger bins with mask_gt = 0.0!
+        let exp_meta = SkyExposureMeta {
+            iso: hdr.iso,
+            exposure_s: hdr.exposure_s,
+            ev100: hdr.ev100,
+        };
+        let perc_static = Perception::from_bytes(&[]);
+        let Ok(sd_clean) = solve_sky_dome_with_exposure(
+            &stacked,
+            hdr.cam,
+            up_cam,
+            &perc_static,
+            PerceptionMode::StrictStatic,
+            exp_meta,
+        ) else {
+            continue;
+        };
+        if sd_clean.clean_bins.len() < 4 {
+            continue;
+        }
+        let wall_obstructed = sd_clean.clean_bins.len() <= 20;
 
         // Reconstruct true Sun unit vector in gravity-aligned camera basis `(e1, e2, up_cam)`
         let ralt = ev.ref_alt_m.unwrap_or(20.0);
         let (site_km, enu_icrs) = observer_icrs(rutc, rlat, rlon, ralt);
         let sun_enu = enu_icrs.transpose() * topocentric_sun_icrs(rutc, site_km);
+        if sun_enu.z < -0.14 {
+            continue;
+        }
         let wmm = wmm2025(rlat, rlon, ralt, rutc);
         let dec_rad = wmm.declination_deg.to_radians();
 
-        // Determine True North & East in device frame from calibrated 3-axis magnetometer or iOS compass
-        let north_east_dev: Option<(V, V)> = if let Some(b_ut) = last_imu.mag_ut {
+        // Determine True North & East in device frame from t_ref-synchronized 3-axis magnetometer or compass
+        let north_east_dev: Option<(V, V)> = if let Some(b_ut) = ep.mag_dev_ut {
             let b = V::from(b_ut);
             if let Some(n_mag) = (b - up_dev * b.dot(&up_dev)).try_normalize(1e-5) {
                 let e_mag = n_mag.cross(&up_dev).normalize();
-                // Mag North is rotated by +D East of True North -> True North = cos(D)*N_mag - sin(D)*E_mag
                 let n_true = (n_mag * dec_rad.cos() - e_mag * dec_rad.sin()).normalize();
                 let e_true = n_true.cross(&up_dev).normalize();
                 Some((n_true, e_true))
             } else {
                 None
             }
-        } else if let Some([comp_mag_deg, _]) = last_imu.compass_deg {
+        } else if let Some([comp_mag_deg, _]) = ep.compass_mag_az_deg {
             let fwd_dev = V::new(0.0, 0.0, -1.0);
             if let Some(fwd_h) = (fwd_dev - up_dev * fwd_dev.dot(&up_dev)).try_normalize(1e-5) {
                 let right_h = fwd_h.cross(&up_dev).normalize();
                 let true_az = comp_mag_deg.to_radians() + dec_rad;
-                // fwd_h = sin(az)*E + cos(az)*N, right_h = cos(az)*E - sin(az)*N
                 let e_true = (fwd_h * true_az.sin() + right_h * true_az.cos()).normalize();
                 let n_true = (fwd_h * true_az.cos() - right_h * true_az.sin()).normalize();
                 Some((n_true, e_true))
@@ -1312,7 +1345,7 @@ fn ingest_real_skypacks(
         };
 
         let sun_dev_true = e_dev * sun_enu.x + n_dev * sun_enu.y + up_dev * sun_enu.z;
-        let sun_dev_app = refract_ray(sun_dev_true, up_dev, last_imu.pressure_hpa, last_imu.temp_c);
+        let sun_dev_app = refract_ray(sun_dev_true, up_dev, ep.pressure_hpa, ep.temp_c);
         let sun_cam_gt = V::new(sun_dev_app.x, -sun_dev_app.y, -sun_dev_app.z).normalize();
         let (e1, e2, uc) = gravity_basis(up_cam);
         let sun_grav_gt = V::new(
@@ -1321,6 +1354,24 @@ fn ingest_real_skypacks(
             sun_cam_gt.dot(&uc),
         )
         .normalize();
+
+        // Mark which 8x16 polar bins passed clean unobstructed sky segmentation vs obstructed building/wall bins
+        let mut clean_bin_flag = [false; SKY_BINS];
+        for cb in &sd_clean.clean_bins {
+            let rc = V::from(cb.ray_cam).normalize();
+            let sin_el = rc.dot(&uc).clamp(-1.0, 1.0);
+            let el_deg = sin_el.asin().to_degrees();
+            if (6.0..86.0).contains(&el_deg) {
+                let az_rad = rc.dot(&e2).atan2(rc.dot(&e1)).rem_euclid(std::f64::consts::TAU);
+                let el_i = (((el_deg - 6.0) / 80.0) * SKY_EL_RINGS as f64)
+                    .floor()
+                    .clamp(0.0, 7.0) as usize;
+                let az_i = ((az_rad / std::f64::consts::TAU) * SKY_AZ_SECTORS as f64)
+                    .floor()
+                    .clamp(0.0, 15.0) as usize;
+                clean_bin_flag[el_i * SKY_AZ_SECTORS + az_i] = true;
+            }
+        }
 
         // Project stacked pixels into 8x16 polar bins (identical to runtime `solve_sky_dome`!)
         let (w, h) = (stacked.w, stacked.h);
@@ -1396,8 +1447,9 @@ fn ingest_real_skypacks(
             .sqrt()
             .max(0.08);
 
-        // 16x cyclic azimuth-sector augmentation x 4 oversample = 64 real samples per capture!
-        for rep in 0..4 {
+        // Oversample wall-obstructed outdoor captures 2x (128 rotations/samples) so SkyDomeNet masters partial wall occlusion!
+        let n_reps = if wall_obstructed { 8 } else { 4 };
+        for rep in 0..n_reps {
             let _ = rep;
             for shift in 0..SKY_AZ_SECTORS {
                 let rot_ang = (shift as f64) * std::f64::consts::TAU / (SKY_AZ_SECTORS as f64);
@@ -1423,7 +1475,7 @@ fn ingest_real_skypacks(
                                 d.y as f32,
                                 d.z as f32,
                             ]);
-                            sky_m.push(1.0);
+                            sky_m.push(if clean_bin_flag[b_src] { 1.0 } else { 0.0 });
                         } else {
                             sky_x.extend_from_slice(&[0.0; SKY_BIN_FEATS]);
                             sky_m.push(0.0);

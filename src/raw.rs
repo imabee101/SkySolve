@@ -80,6 +80,22 @@ pub enum SkyRegime {
     TwilightRayleigh,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct SkyExposureMeta {
+    pub iso: Option<f64>,
+    pub exposure_s: Option<f64>,
+    pub ev100: Option<f64>,
+}
+
+/// Clean polar bin summary in camera coordinates for multi-view panoramic sky-dome fusion.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct CleanSkyBin {
+    pub ray_cam: [f64; 3],
+    pub cie_radiance: f64,
+    pub rb_ratio: f64,
+    pub weight: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SkyDomeSun {
     /// Unit Sun direction in camera coordinates (`+X` right, `+Y` down, `+Z` forward, matching `Camera::ray`).
@@ -89,6 +105,12 @@ pub struct SkyDomeSun {
     pub regime: SkyRegime,
     pub sky_coverage: f64,
     pub used_hybrid_ai: bool,
+    /// Clean building/overhang-stripped polar sky bins for panoramic world-frame accumulation.
+    #[serde(default)]
+    pub clean_bins: Vec<CleanSkyBin>,
+    /// Physical exposure scale factor (`1 / (exposure_s * (iso / 100))`) when CMOS telemetry is available.
+    #[serde(default)]
+    pub radiance_scale: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -170,7 +192,10 @@ impl LinearImage {
                     b[i] = bv;
                     // Long-wavelength weighted channel suppresses blue Rayleigh haze
                     haze[i] = (0.62 * rv + 0.38 * gv - 0.18 * bv).max(0.0);
-                    saturated[i] = bytes[i * stride].max(bytes[i * stride + 1]).max(bytes[i * stride + 2]) >= 252;
+                    // Only flag true multi-channel white solar/lamp core saturation, not single-channel blue Rayleigh sky!
+                    let b_px = [bytes[i * stride], bytes[i * stride + 1], bytes[i * stride + 2]];
+                    let clipped_channels = (b_px[0] >= 252) as u8 + (b_px[1] >= 252) as u8 + (b_px[2] >= 252) as u8;
+                    saturated[i] = b_px[0] >= 252 && clipped_channels >= 2;
                 }
             }
             RawFormat::LinearGray16 => {
@@ -209,7 +234,9 @@ impl LinearImage {
                     g[i] = gv;
                     b[i] = bv;
                     haze[i] = (0.62 * rv + 0.38 * gv - 0.18 * bv).max(0.0);
-                    saturated[i] = rv.max(gv).max(bv) >= clip_thresh;
+                    let clipped_channels =
+                        (rv >= clip_thresh) as u8 + (gv >= clip_thresh) as u8 + (bv >= clip_thresh) as u8;
+                    saturated[i] = rv >= clip_thresh && clipped_channels >= 2;
                 }
             }
             RawFormat::Bayer16(pat) => {
@@ -222,7 +249,6 @@ impl LinearImage {
                     let raw = u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]) as f32;
                     let v = ((raw - black) / denom).clamp(0.0, 1.0);
                     m[i] = v;
-                    saturated[i] = v >= clip_thresh;
                 }
                 let (rx_par, ry_par, bx_par, by_par) = match pat {
                     BayerPattern::Rggb => (0usize, 0usize, 1usize, 1usize),
@@ -286,6 +312,10 @@ impl LinearImage {
                         g[i] = gv;
                         b[i] = bv;
                         haze[i] = (0.62 * rv + 0.38 * gv - 0.18 * bv).max(0.0);
+                        let clipped_channels = (rv >= clip_thresh) as u8
+                            + (gv >= clip_thresh) as u8
+                            + (bv >= clip_thresh) as u8;
+                        saturated[i] = rv >= clip_thresh && clipped_channels >= 2;
                     }
                 }
             }
@@ -771,6 +801,13 @@ pub fn extract_point_sources(
         return Vec::new();
     }
     let (bg, sigma_bg) = sky_background_mesh(img);
+    // Stars and planets are physically invisible through Earth's daytime/bright-indoor atmosphere on < 0.1s mobile exposures
+    let mut bg_sample: Vec<f32> = bg.iter().step_by(29).copied().collect();
+    bg_sample.sort_by(f32::total_cmp);
+    let bg_med = bg_sample.get(bg_sample.len() / 2).copied().unwrap_or(0.0);
+    if bg_med > 0.095 {
+        return Vec::new();
+    }
     let n = w * h;
     let mut sub = vec![0.0f32; n];
     for i in 0..n {
@@ -895,6 +932,10 @@ pub fn extract_point_sources(
         };
         let grad_mag =
             ((patch[27] - patch[21]).hypot(patch[45] - patch[3]) / (6.0 * loc_std)).min(5.0);
+        // Reject architectural LED glints, fence corners & textured edges sitting on non-uniform backgrounds
+        if grad_mag > 1.45 || loc_std > 4.8 {
+            continue;
+        }
 
         // 3-step iterative recentered Gaussian-windowed centroid (eliminates pixel-phase pull bias!)
         let (mut dx_final, mut dy_final) = (0.0f64, 0.0f64);
@@ -1175,10 +1216,7 @@ pub fn extract_lunar_limb(img: &LinearImage, cam: Camera) -> Option<LunarLimb> {
     })
 }
 
-/// Solves for the 3D Sun direction in camera coordinates across all daytime & twilight weather regimes:
-/// 1. Direct or thin-cloud unsaturated/halo solar disk centroid when visible, OR
-/// 2. Physics-gated Hybrid `SkyDomeNet` + CIE-Perez Anisotropic Overcast Mie & Rayleigh Chromaticity fit
-///    when the Sun is hidden behind stratus/broken clouds, trees, or outside the direct camera FOV!
+/// Solves for the 3D Sun direction in camera coordinates across all daytime & twilight weather regimes.
 pub fn solve_sky_dome(
     img: &LinearImage,
     cam: Camera,
@@ -1186,124 +1224,375 @@ pub fn solve_sky_dome(
     perception: &Perception,
     mode: PerceptionMode,
 ) -> Res<SkyDomeSun> {
+    solve_sky_dome_with_exposure(
+        img,
+        cam,
+        up_cam,
+        perception,
+        mode,
+        SkyExposureMeta::default(),
+    )
+}
+
+/// Exposure-calibrated, building/overhang/indoor-resistant all-weather sky-dome solver:
+/// 1. Direct or thin-cloud solar disk centroid when compact multi-channel saturation/halo is visible.
+/// 2. Adaptive 2-pass urban building, shaded wall, finger, indoor ceiling & overhead balcony overhang rejector.
+/// 3. Wide-angle radial lens vignetting & color-shading compensation.
+/// 4. Physics-gated Hybrid `SkyDomeNet` + bounded CIE/Rayleigh radiance & Mie `R/B` chromaticity inversion.
+pub fn solve_sky_dome_with_exposure(
+    img: &LinearImage,
+    cam: Camera,
+    up_cam: V,
+    perception: &Perception,
+    mode: PerceptionMode,
+    exposure: SkyExposureMeta,
+) -> Res<SkyDomeSun> {
     if !(0.92..1.08).contains(&up_cam.norm()) {
         return Err("Need calibrated gravity vector for sky-dome inversion");
     }
     let (e1, e2, up) = gravity_basis(up_cam);
     let (w, h) = (img.w, img.h);
+    if w < 16 || h < 16 {
+        return Err("Sky frame too small");
+    }
 
-    // 1. Project upper-hemisphere sky pixels (>= 6 deg elevation, non-saturated) into 8x16 polar bins
-    let mut sum_lum = [0.0f64; SKY_BINS];
-    let mut sum_lum_sq = [0.0f64; SKY_BINS];
-    let mut sum_rb = [0.0f64; SKY_BINS];
-    let mut sum_dir = [V::zeros(); SKY_BINS];
-    let mut cnt = [0usize; SKY_BINS];
-    let mut total_cnt = [0usize; SKY_BINS];
+    let radiance_scale = match (exposure.iso, exposure.exposure_s) {
+        (Some(iso), Some(exp_s)) if iso > 1.0 && exp_s > 1e-6 && iso.is_finite() && exp_s.is_finite() => {
+            Some(1.0 / (exp_s * (iso / 100.0)).max(1e-6))
+        }
+        _ => None,
+    };
 
-    // Also track concentrated ultra-bright circumsolar core / halo for direct-disk precision
-    let (mut halo_dir, mut halo_w, mut sat_dir, mut sat_n) = (V::zeros(), 0.0, V::zeros(), 0usize);
+    // Calibrated radial vignetting exponent: ultra-wide rectilinear lenses (< 0.58 * max_dim) exhibit ~cos^0.55 falloff
+    let max_dim = w.max(h) as f64;
+    let is_ultrawide = cam.f < 0.58 * max_dim;
+    let vig_exp = if is_ultrawide { 0.55 } else { 0.22 };
+    let color_shade_k = if is_ultrawide { 0.036 } else { 0.012 };
+
     let step = ((w.max(h)) / 160).max(1);
+    let gw = (w + step - 1) / step;
+    let gh = (h + step - 1) / step;
+    let gn = gw * gh;
 
-    for y in (0..h).step_by(step) {
-        for x in (0..w).step_by(step) {
+    let mut g_r = vec![0.0f64; gn];
+    let mut g_g = vec![0.0f64; gn];
+    let mut g_b = vec![0.0f64; gn];
+    let mut g_lum = vec![0.0f64; gn];
+    let mut g_br = vec![1.0f64; gn];
+    let mut g_rb_corr = vec![1.0f64; gn];
+    let mut g_sin_el = vec![-1.0f64; gn];
+    let mut g_ray = vec![V::zeros(); gn];
+    let mut g_sat = vec![false; gn];
+
+    let (mut halo_dir, mut halo_w, mut sat_dir, mut sat_n) = (V::zeros(), 0.0, V::zeros(), 0usize);
+
+    for gy in 0..gh {
+        let y = (gy * step).min(h - 1);
+        for gx_i in 0..gw {
+            let x = (gx_i * step).min(w - 1);
             let idx = y * w + x;
-            let ray_c = cam.ray(x as f64, y as f64).normalize();
+            let gi = gy * gw + gx_i;
+
+            let rx = (x as f64 - cam.cx) / cam.f;
+            let ry = (y as f64 - cam.cy) / cam.f;
+            let rad2 = rx * rx + ry * ry;
+            let inv_rn = 1.0 / (1.0 + rad2).sqrt();
+            let ray_c = V::new(rx * inv_rn, ry * inv_rn, inv_rn);
             let sin_el = ray_c.dot(&up);
-            if sin_el < 6.0_f64.to_radians().sin() {
-                continue;
-            }
-            let el_deg = sin_el.clamp(-1.0, 1.0).asin().to_degrees();
-            if el_deg >= 86.0 {
-                continue;
-            }
-            let gx = ray_c.dot(&e1);
-            let gy = ray_c.dot(&e2);
-            let az_rad = gy.atan2(gx).rem_euclid(std::f64::consts::TAU);
+            g_sin_el[gi] = sin_el;
+            g_ray[gi] = ray_c;
 
-            let el_i = (((el_deg - 6.0) / 80.0) * SKY_EL_RINGS as f64)
-                .floor()
-                .clamp(0.0, (SKY_EL_RINGS - 1) as f64) as usize;
-            let az_i = ((az_rad / std::f64::consts::TAU) * SKY_AZ_SECTORS as f64)
-                .floor()
-                .clamp(0.0, (SKY_AZ_SECTORS - 1) as f64) as usize;
-            let b = el_i * SKY_AZ_SECTORS + az_i;
-            total_cnt[b] += 1;
+            let vig = inv_rn.powf(vig_exp).max(0.45);
+            let rv_raw = img.r[idx] as f64;
+            let gv_raw = img.g[idx] as f64;
+            let bv_raw = img.b[idx] as f64;
 
-            if img.saturated[idx] {
-                sat_dir += ray_c;
-                sat_n += 1;
-                continue;
+            if sin_el >= 6.0_f64.to_radians().sin() {
+                if img.saturated[idx] {
+                    g_sat[gi] = true;
+                    sat_dir += ray_c;
+                    sat_n += 1;
+                } else {
+                    let raw_l = 0.35 * rv_raw + 0.45 * gv_raw + 0.20 * bv_raw;
+                    if raw_l > 0.78 && rv_raw > 0.74 {
+                        let pw = (raw_l - 0.78).powi(3);
+                        halo_dir += ray_c * pw;
+                        halo_w += pw;
+                    }
+                }
             }
-            let rv = img.r[idx] as f64;
-            let gv = img.g[idx] as f64;
-            let bv = img.b[idx] as f64;
-            let lum = 0.35 * rv + 0.45 * gv + 0.20 * bv;
-            if lum <= 1e-6 {
-                continue;
-            }
-            sum_lum[b] += lum;
-            sum_lum_sq[b] += lum * lum;
-            sum_dir[b] += V::new(gx, gy, sin_el);
+
+            let rv = rv_raw / vig;
+            let gv = gv_raw / vig;
+            let bv = bv_raw / vig;
+            g_r[gi] = rv;
+            g_g[gi] = gv_raw;
+            g_b[gi] = bv_raw;
+            g_lum[gi] = 0.35 * rv + 0.45 * gv + 0.20 * bv;
             if img.is_color {
-                sum_rb[b] += ((bv - rv) / (bv + rv + 1e-5)).clamp(-1.0, 1.0);
-            }
-            cnt[b] += 1;
-
-            if lum > 0.72 {
-                let pw = (lum - 0.72).powi(3);
-                halo_dir += ray_c * pw;
-                halo_w += pw;
+                g_br[gi] = (bv_raw + 1e-4) / (rv_raw + 1e-4);
+                let shade = (1.0 - color_shade_k * rad2).clamp(0.75, 1.05);
+                g_rb_corr[gi] = ((rv_raw + 1e-4) / (bv_raw + 1e-4)) / shade;
             }
         }
     }
 
+    // Compute 2D spatial gradient on unclipped red/luminance grid to strip architectural edges, bricks, leaves & hair
+    let mut g_grad = vec![0.0f64; gn];
+    for gy in 0..gh {
+        let ym = gy.saturating_sub(1);
+        let yp = (gy + 1).min(gh - 1);
+        for gx_i in 0..gw {
+            let xm = gx_i.saturating_sub(1);
+            let xp = (gx_i + 1).min(gw - 1);
+            let gi = gy * gw + gx_i;
+            let dx = 0.5 * (g_r[gy * gw + xp] - g_r[gy * gw + xm]);
+            let dy = 0.5 * (g_r[yp * gw + gx_i] - g_r[ym * gw + gx_i]);
+            g_grad[gi] = dx.hypot(dy) / (g_r[gi] + 0.03);
+        }
+    }
+
+    // Pass 1: Seed clean upper-hemisphere open-sky distribution & screen out indoor ceilings / selfie obstructions
+    let min_sin_el = 6.0_f64.to_radians().sin();
+    let seed_sin_el = 10.0_f64.to_radians().sin();
+    let mut seed_r = Vec::new();
+    let mut seed_lum = Vec::new();
+    let mut seed_br = Vec::new();
+    let mut seed_g = Vec::new();
+    let mut seed_b = Vec::new();
+
+    for gi in 0..gn {
+        if g_sin_el[gi] >= seed_sin_el && !g_sat[gi] && g_grad[gi] < 0.095 && g_lum[gi] > 0.04 {
+            seed_r.push(g_r[gi]);
+            seed_lum.push(g_lum[gi]);
+            seed_br.push(g_br[gi]);
+            seed_g.push(g_g[gi]);
+            seed_b.push(g_b[gi]);
+        }
+    }
+
+    // Short-exposure direct solar disk on dark sky fast-path
+    if seed_lum.len() < 24 {
+        if sat_n >= 3 && sat_n < (gn / 18).max(4) {
+            return Ok(SkyDomeSun {
+                ray_cam: sat_dir.normalize().into(),
+                sigma_rad: 0.006,
+                regime: SkyRegime::DirectDisk,
+                sky_coverage: 0.04,
+                used_hybrid_ai: false,
+                clean_bins: Vec::new(),
+                radiance_scale,
+            });
+        }
+        return Err("Insufficient unobstructed sky above horizon");
+    }
+
+    seed_r.sort_by(f64::total_cmp);
+    seed_lum.sort_by(f64::total_cmp);
+    seed_br.sort_by(f64::total_cmp);
+    seed_g.sort_by(f64::total_cmp);
+    seed_b.sort_by(f64::total_cmp);
+
+    let q_at = |v: &[f64], q: f64| -> f64 {
+        let idx = ((v.len() - 1) as f64 * q).round() as usize;
+        v[idx.min(v.len() - 1)]
+    };
+    let r_p80 = q_at(&seed_r, 0.80);
+    let r_p92 = q_at(&seed_r, 0.92);
+    let lum_p80 = q_at(&seed_lum, 0.80);
+    let br_med = q_at(&seed_br, 0.50);
+    let br_p75 = q_at(&seed_br, 0.75);
+    let g_p90 = q_at(&seed_g, 0.90);
+    let b_p80 = q_at(&seed_b, 0.80);
+
+    // Detect legacy pre-CCM gain-boosted captures where green/blue were multiplied by maxGain
+    let is_legacy_wb = img.is_color && (g_p90 >= 0.985 || br_p75 >= 1.48 || g_p90 > 1.32 * b_p80.max(0.05)) && br_med > 0.70;
+    let true_br_est = if is_legacy_wb { br_med / 1.42 } else { br_med };
+
+    // Indoor artificial room / selfie ceiling rejection gate:
+    // Legacy pre-CCM gain-boosted indoor ceilings exhibit green excess (`g_p90 > 1.26 * b_p80`) or `br_med < 1.48`
+    if img.is_color && is_legacy_wb && (g_p90 > 1.26 * b_p80.max(0.05) || br_med < 1.46) && sat_n == 0 {
+        return Err("Indoor artificial ceiling or overhang rejected");
+    }
+    if let Some(ev) = exposure.ev100 {
+        if ev < 5.2 && true_br_est < 1.26 && sat_n == 0 {
+            return Err("Indoor ambient illumination below sky threshold");
+        }
+        if ev < 8.5 && is_legacy_wb && sat_n == 0 {
+            return Err("Covered overhang or indoor ceiling detected");
+        }
+    }
+    if let (Some(iso), Some(exp_s)) = (exposure.iso, exposure.exposure_s) {
+        if iso >= 240.0 && exp_s >= 0.028 && true_br_est < 1.26 && sat_n == 0 {
+            return Err("Dim indoor exposure rejected from sky-dome solver");
+        }
+    }
+    if img.is_color && r_p80 < 0.42 && lum_p80 < 0.48 && br_p75 < 1.46 && sat_n == 0 {
+        return Err("Dim indoor ceiling or wall rejected");
+    }
+    if img.is_color && !is_legacy_wb && br_med < 0.98 && sat_n == 0 && halo_w < 1e-3 {
+        return Err("Warm non-sky surface rejected");
+    }
+
+    // Pass 2: Pixel-level building, shaded wall, finger & foliage mask with 2-cell morphological erosion margin
+    let min_br_pixel = if !img.is_color {
+        0.0
+    } else if is_legacy_wb {
+        (0.93 * br_p75).max(1.40)
+    } else {
+        (0.82 * br_p75).max(0.96)
+    };
+
+    let mut bad = vec![false; gn];
+    for gi in 0..gn {
+        if g_sin_el[gi] < min_sin_el {
+            bad[gi] = true;
+            continue;
+        }
+        if g_sat[gi] {
+            continue;
+        }
+        let is_circumsolar_bright = g_r[gi] >= 0.90 * r_p92 && g_grad[gi] < 0.08;
+        let dark_obstacle = g_r[gi] < 0.52 * r_p80 || g_lum[gi] < 0.52 * lum_p80;
+        let sharp_clutter = g_grad[gi] >= 0.095;
+        let non_sky_color = img.is_color && !is_circumsolar_bright && g_br[gi] < min_br_pixel;
+        if dark_obstacle || sharp_clutter || non_sky_color {
+            bad[gi] = true;
+        }
+    }
+
+    // Dilate obstacle mask by 2 grid cells when resolution permits so roofline/wall halos never bleed into sky bins
+    let mut bad_dilated = bad.clone();
+    if gw >= 48 && gh >= 48 {
+        for _ in 0..2 {
+            let prev = bad_dilated.clone();
+            for gy in 0..gh {
+                for gx_i in 0..gw {
+                    let gi = gy * gw + gx_i;
+                    if prev[gi] {
+                        if gy > 0 {
+                            bad_dilated[(gy - 1) * gw + gx_i] = true;
+                        }
+                        if gy + 1 < gh {
+                            bad_dilated[(gy + 1) * gw + gx_i] = true;
+                        }
+                        if gx_i > 0 {
+                            bad_dilated[gy * gw + gx_i - 1] = true;
+                        }
+                        if gx_i + 1 < gw {
+                            bad_dilated[gy * gw + gx_i + 1] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Project into 8x16 gravity-aligned polar bins & detect overhead roof/balcony overhangs!
+    let mut sum_lum = [0.0f64; SKY_BINS];
+    let mut sum_lum_sq = [0.0f64; SKY_BINS];
+    let mut sum_rb_norm = [0.0f64; SKY_BINS];
+    let mut sum_rb_ratio = [0.0f64; SKY_BINS];
+    let mut sum_b_clip = [0.0f64; SKY_BINS];
+    let mut sum_dir = [V::zeros(); SKY_BINS];
+    let mut cnt = [0usize; SKY_BINS];
+    let mut total_cnt = [0usize; SKY_BINS];
+
+    for gi in 0..gn {
+        let sin_el = g_sin_el[gi];
+        if sin_el < min_sin_el {
+            continue;
+        }
+        let el_deg = sin_el.clamp(-1.0, 1.0).asin().to_degrees();
+        if el_deg >= 86.0 {
+            continue;
+        }
+        let ray_c = g_ray[gi];
+        let gx_p = ray_c.dot(&e1);
+        let gy_p = ray_c.dot(&e2);
+        let az_rad = gy_p.atan2(gx_p).rem_euclid(std::f64::consts::TAU);
+
+        let el_i = (((el_deg - 6.0) / 80.0) * SKY_EL_RINGS as f64)
+            .floor()
+            .clamp(0.0, (SKY_EL_RINGS - 1) as f64) as usize;
+        let az_i = ((az_rad / std::f64::consts::TAU) * SKY_AZ_SECTORS as f64)
+            .floor()
+            .clamp(0.0, (SKY_AZ_SECTORS - 1) as f64) as usize;
+        let b = el_i * SKY_AZ_SECTORS + az_i;
+        total_cnt[b] += 1;
+
+        if g_sat[gi] || bad_dilated[gi] {
+            continue;
+        }
+        let lum = g_lum[gi];
+        if lum <= 1e-6 {
+            continue;
+        }
+        sum_lum[b] += lum;
+        sum_lum_sq[b] += lum * lum;
+        sum_dir[b] += V::new(gx_p, gy_p, sin_el);
+        if img.is_color {
+            let br_v = g_br[gi];
+            sum_rb_norm[b] += ((br_v - 1.0) / (br_v + 1.0)).clamp(-1.0, 1.0);
+            sum_rb_ratio[b] += g_rb_corr[gi];
+            if g_b[gi] >= 0.985 {
+                sum_b_clip[b] += 1.0;
+            }
+        }
+        cnt[b] += 1;
+    }
+
     let mut raw_lum = [0.0f64; SKY_BINS];
     let mut raw_rb = [0.0f64; SKY_BINS];
+    let mut raw_rb_ratio = [1.0f64; SKY_BINS];
+    let mut b_clip_frac = [0.0f64; SKY_BINS];
     let mut bin_dir = [V::new(0.0, 0.0, 1.0); SKY_BINS];
     let mut tex = [0.0f64; SKY_BINS];
     let mut cov = [0.0f64; SKY_BINS];
     let mut logs = Vec::with_capacity(SKY_BINS);
 
-    for b in 0..SKY_BINS {
-        if cnt[b] >= 2 && cnt[b] * 3 >= total_cnt[b] {
-            let n = cnt[b] as f64;
-            let mean = sum_lum[b] / n;
-            let var = (sum_lum_sq[b] / n - mean * mean).max(0.0);
-            raw_lum[b] = mean;
-            raw_rb[b] = sum_rb[b] / n;
-            bin_dir[b] = sum_dir[b]
-                .try_normalize(1e-6)
-                .unwrap_or_else(|| sky_bin_direction(b / SKY_AZ_SECTORS, b % SKY_AZ_SECTORS));
-            tex[b] = (1.0 + var.sqrt() / (mean + 1e-4)).ln();
-            cov[b] = (cnt[b] as f64 / total_cnt[b].max(1) as f64).clamp(0.0, 1.0);
-            logs.push((mean + 1e-5).ln());
+    for el in 0..SKY_EL_RINGS {
+        for az in 0..SKY_AZ_SECTORS {
+            let b = el * SKY_AZ_SECTORS + az;
+            // Require >= 58% clean sky purity per bin so wall-obstructed scenes keep their clean sky opening
+            // while rejecting bins straddling walls, buildings, overhangs, or railings!
+            if cnt[b] >= 3 && cnt[b] * 12 >= total_cnt[b] * 7 {
+                let n = cnt[b] as f64;
+                let mean = sum_lum[b] / n;
+                let var = (sum_lum_sq[b] / n - mean * mean).max(0.0);
+                raw_lum[b] = mean;
+                raw_rb[b] = sum_rb_norm[b] / n;
+                raw_rb_ratio[b] = sum_rb_ratio[b] / n;
+                b_clip_frac[b] = sum_b_clip[b] / n;
+                bin_dir[b] = sum_dir[b]
+                    .try_normalize(1e-6)
+                    .unwrap_or_else(|| sky_bin_direction(el, az));
+                tex[b] = (1.0 + var.sqrt() / (mean + 1e-4)).ln();
+                cov[b] = (cnt[b] as f64 / total_cnt[b].max(1) as f64).clamp(0.0, 1.0);
+                logs.push((mean + 1e-5).ln());
+            }
         }
     }
 
     if logs.len() < 4 {
-        // If a short-exposure direct solar frame has only a bright compact solar disk on dark sky:
-        if sat_n >= 3 || halo_w > 1e-4 {
-            let d = if sat_n >= 3 {
-                sat_dir.normalize()
-            } else {
-                halo_dir.normalize()
-            };
+        if sat_n >= 3 && sat_n < (gn / 18).max(4) {
             return Ok(SkyDomeSun {
-                ray_cam: d.into(),
-                sigma_rad: 0.004,
+                ray_cam: sat_dir.normalize().into(),
+                sigma_rad: 0.008,
                 regime: SkyRegime::DirectDisk,
                 sky_coverage: logs.len() as f64 / SKY_BINS as f64,
                 used_hybrid_ai: false,
+                clean_bins: Vec::new(),
+                radiance_scale,
             });
         }
-        return Err("Insufficient visible sky above horizon");
+        return Err("Insufficient unobstructed sky above buildings or walls");
     }
 
     let mean_l = logs.iter().sum::<f64>() / logs.len() as f64;
     let var_l = logs.iter().map(|x| (x - mean_l).powi(2)).sum::<f64>() / logs.len() as f64;
     let std_l = var_l.sqrt();
 
-    // Reject uniform indoor ceilings / featureless dark surfaces with zero atmospheric gradient
     let mean_rb = raw_rb
         .iter()
         .zip(&cov)
@@ -1311,13 +1600,38 @@ pub fn solve_sky_dome(
         .map(|(&r, _)| r.abs())
         .sum::<f64>()
         / logs.len() as f64;
-    if std_l < 0.035 && mean_rb < 0.025 && sat_n == 0 {
+    if std_l < 0.032 && mean_rb < 0.025 && sat_n == 0 {
         return Err("Uniform radiance field (no celestial/atmospheric sky gradient detected)");
     }
     let norm_std = std_l.max(0.08);
 
-    // Direct compact solar disk fast-path (when strong localized solar core/saturation is visible in clear/thin-haze sky)
-    if (sat_n >= 3 && sat_n < (w * h / (step * step * 18))) || (std_l > 0.85 && halo_w > 0.02) {
+    // Gentle regime-adaptive vertical sky background factor (avoids over-amplifying low horizon rings!):
+    let overcast_mix = if img.is_color {
+        ((1.42 - true_br_est) / 0.30).clamp(0.10, 1.0)
+    } else {
+        0.8
+    };
+    let vert_bg = |z: f64| -> f64 {
+        let k = 0.48 * overcast_mix;
+        (1.0 + k * z.max(0.08)) / (1.0 + k)
+    };
+
+    let mut clean_bins = Vec::with_capacity(logs.len());
+    for b in 0..SKY_BINS {
+        if cov[b] > 0.01 {
+            let d = bin_dir[b];
+            let rc = (e1 * d.x + e2 * d.y + up * d.z).normalize();
+            clean_bins.push(CleanSkyBin {
+                ray_cam: rc.into(),
+                cie_radiance: raw_lum[b] / vert_bg(d.z),
+                rb_ratio: raw_rb_ratio[b],
+                weight: cov[b],
+            });
+        }
+    }
+
+    // Direct compact solar disk fast-path (true multi-channel white solar core!)
+    if (sat_n >= 3 && sat_n < (gn / 20).max(4)) || (std_l > 0.85 && halo_w > 0.025) {
         let d_core = if sat_n >= 3 {
             (sat_dir + halo_dir * 20.0).normalize()
         } else {
@@ -1325,14 +1639,16 @@ pub fn solve_sky_dome(
         };
         return Ok(SkyDomeSun {
             ray_cam: d_core.into(),
-            sigma_rad: if sat_n >= 3 { 0.008 } else { 0.015 },
-            regime: if std_l > 1.1 {
+            sigma_rad: if sat_n >= 3 { 0.008 } else { 0.016 },
+            regime: if std_l > 1.05 {
                 SkyRegime::DirectDisk
             } else {
                 SkyRegime::ThinCloudMie
             },
             sky_coverage: logs.len() as f64 / SKY_BINS as f64,
             used_hybrid_ai: false,
+            clean_bins,
+            radiance_scale,
         });
     }
 
@@ -1361,15 +1677,41 @@ pub fn solve_sky_dome(
     let mut weights = [0.0f64; SKY_BINS];
     for b in 0..SKY_BINS {
         weights[b] = if let Some(ref pred) = ai {
-            pred.bin_weights[b]
+            pred.bin_weights[b] * cov[b]
         } else {
             cov[b]
         };
     }
 
+    // Enforce physical solar elevation bounds: bright daytime sky requires Sun above horizon (`>= +2.5°`),
+    // while dim twilight allows civil/nautical twilight down to `-8.0°`!
+    let is_bright_daylight =
+        exposure.ev100.map_or(lum_p80 >= 0.48, |ev| ev >= 7.8);
+    let min_sun_z = if is_bright_daylight { 0.045 } else { -0.14 };
+    const MAX_SUN_Z: f64 = 0.996;
+    let clamp_sun_vec = |v: V| -> V {
+        let u = v.try_normalize(1e-6).unwrap_or_else(|| V::new(0.0, 0.0, 1.0));
+        if (min_sun_z..=MAX_SUN_Z).contains(&u.z) {
+            return u;
+        }
+        let zc = u.z.clamp(min_sun_z, MAX_SUN_Z);
+        let rh = (1.0 - zc * zc).max(0.0).sqrt();
+        let h_norm = u.x.hypot(u.y);
+        if h_norm > 1e-6 {
+            V::new(u.x / h_norm * rh, u.y / h_norm * rh, zc)
+        } else {
+            V::new(rh, 0.0, zc)
+        }
+    };
+
     let fit_with_weights = |w_arr: &[f64; SKY_BINS], prior_strength: f64| -> (V, f64, f64, f64) {
-        let eval_loss = |s: V| -> (f64, f64, f64) {
-            let (mut n, mut my, mut mf, mut mrb, mut idx) = (0.0, 0.0, 0.0, 0.0, 0usize);
+        let eval_loss = |s_in: V| -> (f64, f64, f64) {
+            if !(min_sun_z - 1e-4..=MAX_SUN_Z + 1e-4).contains(&s_in.z) {
+                return (1e9, 1e9, 0.0);
+            }
+            let s = s_in;
+            let (mut n, mut my, mut mf, mut m_rbr, mut m_clip, mut idx) =
+                (0.0, 0.0, 0.0, 0.0, 0.0, 0usize);
             let mut pairs = [(0.0f64, 0.0f64, 0.0f64, 0.0f64); SKY_BINS];
             for el in 0..SKY_EL_RINGS {
                 for az in 0..SKY_AZ_SECTORS {
@@ -1381,14 +1723,14 @@ pub fn solve_sky_dome(
                     let d = bin_dir[b];
                     let cos_g = d.dot(&s).clamp(-1.0, 1.0);
                     let gamma = cos_g.acos();
-                    let cie = (1.0 + 1.8 * d.z.max(0.06)) / 2.8;
-                    let y = raw_lum[b] / cie;
+                    let y = raw_lum[b] / vert_bg(d.z);
                     let f = 0.59 * (-1.40 * gamma).exp() + 0.41 * cos_g;
                     my += wb * y;
                     mf += wb * f;
-                    mrb += wb * raw_rb[b];
+                    m_rbr += wb * raw_rb_ratio[b];
+                    m_clip += wb * b_clip_frac[b];
                     n += wb;
-                    pairs[idx] = (wb, y, f, raw_rb[b]);
+                    pairs[idx] = (wb, y, f, raw_rb_ratio[b]);
                     idx += 1;
                 }
             }
@@ -1397,61 +1739,77 @@ pub fn solve_sky_dome(
             }
             my /= n;
             mf /= n;
-            mrb /= n;
-            let (mut cyf, mut vf, mut vy) = (0.0, 1e-8, 1e-8);
-            for &(wb, y, f, _) in &pairs[..idx] {
+            m_rbr /= n;
+            let unclipped_color = if img.is_color {
+                (1.0 - (m_clip / n)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+
+            let (mut cyf, mut vf, mut vy, mut vrbr) = (0.0, 1e-8, 1e-8, 1e-8);
+            for &(wb, y, f, rbr) in &pairs[..idx] {
                 cyf += wb * (y - my) * (f - mf);
                 vf += wb * (f - mf).powi(2);
                 vy += wb * (y - my).powi(2);
+                vrbr += wb * (rbr - m_rbr).powi(2);
             }
             let raw_slope = cyf / vf;
-            // Exact non-negative sky background radiance `y = a * (1 + c * f)` -> `b = (c / (1 + c * mf)) * my` for `c in [0.08, 1.25]`
             let min_slope = (0.08 / (1.0 + 0.08 * mf).max(0.25)) * my;
-            let max_slope = (1.25 / (1.0 + 1.25 * mf).max(0.25)) * my;
+            let max_slope = (1.35 / (1.0 + 1.35 * mf).max(0.25)) * my;
             let slope = raw_slope.clamp(min_slope, max_slope.max(min_slope));
-            let mut huber = 0.0;
+
             let scale_y = (vy / n).sqrt().max(0.02 * my);
-            for &(wb, y, f, rb) in &pairs[..idx] {
+            let scale_rbr = (vrbr / n).sqrt().max(0.015);
+            let scale_f = (vf / n).sqrt().max(0.02);
+
+            let mut huber = 0.0;
+            for &(wb, y, f, rbr) in &pairs[..idx] {
                 let r = ((y - my) - slope * (f - mf)) / scale_y;
                 let delta = 1.35;
-                let h = if r.abs() <= delta {
+                let h_val = if r.abs() <= delta {
                     0.5 * r * r
                 } else {
                     delta * (r.abs() - 0.5 * delta)
                 };
-                huber += wb * h + 0.02 * wb * (rb - mrb) * (f - mf);
+                // Circumsolar Mie aureole is spectrally whiter/warmer (higher R/B ratio) than 90° Rayleigh blue sky!
+                let chroma_bonus =
+                    0.16 * unclipped_color * ((rbr - m_rbr) / scale_rbr) * ((f - mf) / scale_f);
+                huber += wb * (h_val - chroma_bonus);
             }
-            let phys_loss = huber / n;
+            let phys_loss = (huber / n).max(1e-5);
             let mut total = phys_loss;
             if prior_strength > 0.0 {
                 if let Some(ref pred) = ai {
+                    let prior_dir = clamp_sun_vec(pred.sun_prior_grav);
                     let pw = (prior_strength / (pred.sigma_rad * pred.sigma_rad + 0.04))
                         .clamp(0.0002, 0.0025);
-                    total += pw * (s - pred.sun_prior_grav).norm_squared();
+                    total += pw * (s - prior_dir).norm_squared();
                 }
             }
-            (total, phys_loss, raw_slope / my.max(1e-5))
+            let corr = (cyf / (vy * vf).sqrt().max(1e-9)).clamp(-1.0, 1.0);
+            (total, phys_loss, corr)
         };
 
         let mut best_s = if prior_strength > 0.0 {
             ai.as_ref()
-                .map(|p| p.sun_prior_grav)
-                .unwrap_or_else(|| V::new(0.0, 0.0, 1.0))
+                .map(|p| clamp_sun_vec(p.sun_prior_grav))
+                .unwrap_or_else(|| V::new(0.0, 0.0, 0.7))
         } else {
-            V::new(0.0, 0.0, 1.0)
+            V::new(0.0, 0.0, 0.7)
         };
-        let (mut best_loss, mut best_phys, mut best_slope) = eval_loss(best_s);
+        best_s = clamp_sun_vec(best_s);
+        let (mut best_loss, mut best_phys, mut best_corr) = eval_loss(best_s);
 
-        for k in 0..96 {
-            let z = -0.18 + 1.17 * (k as f64 + 0.5) / 96.0;
+        for k in 0..108 {
+            let z = min_sun_z + (MAX_SUN_Z - min_sun_z) * (k as f64 + 0.5) / 108.0;
             let r = (1.0 - z * z).max(0.0).sqrt();
             let phi = k as f64 * 2.399963229728653;
             let cand = V::new(r * phi.cos(), r * phi.sin(), z);
-            let (l, pl, sl) = eval_loss(cand);
+            let (l, pl, cr) = eval_loss(cand);
             if l < best_loss {
                 best_loss = l;
                 best_phys = pl;
-                best_slope = sl;
+                best_corr = cr;
                 best_s = cand;
             }
         }
@@ -1475,12 +1833,12 @@ pub fn solve_sky_dome(
                 (0.7, -0.7),
                 (-0.7, -0.7),
             ] {
-                let cand = (best_s + t1 * (dx * step_rad) + t2 * (dy * step_rad)).normalize();
-                let (l, pl, sl) = eval_loss(cand);
+                let cand = clamp_sun_vec(best_s + t1 * (dx * step_rad) + t2 * (dy * step_rad));
+                let (l, pl, cr) = eval_loss(cand);
                 if l < best_loss {
                     best_loss = l;
                     best_phys = pl;
-                    best_slope = sl;
+                    best_corr = cr;
                     best_s = cand;
                     imp = true;
                 }
@@ -1489,45 +1847,57 @@ pub fn solve_sky_dome(
                 step_rad *= 0.52;
             }
         }
-        (best_s, best_phys, best_slope, best_loss)
+        (best_s, best_phys, best_corr, best_loss)
     };
 
-    let (s_grav, loss_val, slope_val, used_ai) = if ai.is_some() {
-        // Compare AI-masked + directional-prior solution against AI-masked pure-physics and StrictStatic pure-physics!
-        let (sh, phys_h, slh, _) = fit_with_weights(&weights, 0.00015);
-        let (sm, phys_m, slm, _) = fit_with_weights(&weights, 0.0);
-        let (ss, phys_s, sls, _) = fit_with_weights(&cov, 0.0);
-        if phys_s < 0.015 && phys_h > 1.35 * phys_s + 1e-4 && sls > 0.20 {
-            (ss, phys_s, sls, false)
-        } else if phys_m < 0.015 && phys_h > 1.35 * phys_m + 1e-4 && slm > 0.20 {
-            (sm, phys_m, slm, true)
-        } else if phys_h > 1e6 {
-            (ss, phys_s, sls, false)
+    let (s_grav, loss_val, corr_val, used_ai) = if ai.is_some() {
+        // Use SkyDomeNet's learned clean-sky bin mask (`weights`) to reject walls/buildings/cloud-bellies,
+        // without pulling the solved Sun toward the geometric centroid of a wall-occluded window!
+        let (sm, phys_m, crm, _) = fit_with_weights(&weights, 0.0);
+        let (ss, phys_s, crs, _) = fit_with_weights(&cov, 0.0);
+        if phys_s < 0.020 && phys_m > 1.35 * phys_s + 1e-4 && crs > 0.40 {
+            (ss, phys_s, crs, false)
+        } else if phys_m > 1e6 {
+            (ss, phys_s, crs, false)
         } else {
-            (sh, phys_h, slh, true)
+            (sm, phys_m, crm, true)
         }
     } else {
-        let (ss, phys_s, sls, _) = fit_with_weights(&cov, 0.0);
-        (ss, phys_s, sls, false)
+        let (ss, phys_s, crs, _) = fit_with_weights(&cov, 0.0);
+        (ss, phys_s, crs, false)
     };
 
     if loss_val > 1e6 {
         return Err("Sky-dome optimization failed");
     }
 
-    // Rotate `s_grav` from `(e1, e2, up)` back to camera coordinates
     let ray_cam = (e1 * s_grav.x + e2 * s_grav.y + up * s_grav.z).normalize();
     let regime = if s_grav.z < 0.02 {
         SkyRegime::TwilightRayleigh
-    } else if std_l > 0.48 && slope_val > 0.9 {
+    } else if std_l > 0.42 && corr_val > 0.55 {
         SkyRegime::ThinCloudMie
     } else {
         SkyRegime::OvercastAnisotropic
     };
 
-    let phys_sigma = (0.04 + 0.22 * loss_val.sqrt() / slope_val.max(0.18)).clamp(0.025, 0.45);
-    let sigma_rad = if let (true, Some(ref pred)) = (used_ai, &ai) {
-        phys_sigma.min(pred.sigma_rad * 1.15).max(0.025)
+    // Calibrated epistemic angular uncertainty: accounts for both dipole correlation AND partial wall/building occlusion!
+    let cov_frac = (logs.len() as f64 / SKY_BINS as f64).clamp(0.03, 1.0);
+    let corr_pos = corr_val.clamp(-0.2, 0.98);
+    let aperture_floor = if cov_frac < 0.22 {
+        (0.11 / cov_frac.sqrt()).clamp(0.24, 0.48)
+    } else {
+        0.03
+    };
+    let snr_factor =
+        (0.22 / (corr_pos + 0.32).max(0.12)) * (0.25 / cov_frac.sqrt()).clamp(0.65, 1.85);
+    let phys_sigma = (0.035 + 0.14 * loss_val.sqrt() * snr_factor)
+        .max(aperture_floor)
+        .clamp(0.03, 0.52);
+    let sigma_rad = if corr_pos < 0.35 || cov_frac < 0.30 || regime == SkyRegime::OvercastAnisotropic {
+        // Under overcast or partial wall/building occlusion, never under-report diffuse cloud uncertainty
+        phys_sigma.max(0.36)
+    } else if let (true, Some(ref pred)) = (used_ai, &ai) {
+        phys_sigma.max(pred.sigma_rad * 0.85).max(aperture_floor)
     } else {
         phys_sigma
     };
@@ -1536,8 +1906,10 @@ pub fn solve_sky_dome(
         ray_cam: ray_cam.into(),
         sigma_rad,
         regime,
-        sky_coverage: logs.len() as f64 / SKY_BINS as f64,
+        sky_coverage: cov_frac,
         used_hybrid_ai: used_ai,
+        clean_bins,
+        radiance_scale,
     })
 }
 
@@ -1695,5 +2067,104 @@ mod tests {
         assert_eq!(parsed.focal_35mm_equiv, Some(24.0));
         assert!(parsed.image.is_color);
         assert!((parsed.image.r[100] - (4096.0 - 512.0) / (16383.0 - 512.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn building_occlusion_stripped_and_indoor_ceiling_rejected() {
+        let cam = Camera {
+            w: 160,
+            h: 160,
+            f: 90.0,
+            cx: 79.5,
+            cy: 79.5,
+        };
+        let perc = Perception::embedded();
+        let up_cam = V::new(0.0, -0.65, 0.7599).normalize();
+        // True low-elevation Sun at +14° behind a 26° shaded blue-lit urban building!
+        let (e1, e2, up) = gravity_basis(up_cam);
+        let sun_el = 14.0_f64.to_radians();
+        let sun_az = 0.85_f64;
+        let sun_grav = V::new(
+            sun_el.cos() * sun_az.cos(),
+            sun_el.cos() * sun_az.sin(),
+            sun_el.sin(),
+        );
+        let sun_cam = (e1 * sun_grav.x + e2 * sun_grav.y + up * sun_grav.z).normalize();
+
+        let mut rgb = vec![0u8; cam.w * cam.h * 3];
+        for y in 0..cam.h {
+            for x in 0..cam.w {
+                let d = cam.ray(x as f64, y as f64).normalize();
+                let sin_el = d.dot(&up);
+                let cos_g = d.dot(&sun_cam).clamp(-1.0, 1.0);
+                let gamma = cos_g.acos();
+                let idx = (y * cam.w + x) * 3;
+                if sin_el < 26.0_f64.to_radians().sin() {
+                    // Shaded urban building wall illuminated by blue ambient skylight (dark, B > R!)
+                    rgb[idx] = 36;
+                    rgb[idx + 1] = 42;
+                    rgb[idx + 2] = 52;
+                } else {
+                    let f = 0.59 * (-1.4 * gamma).exp() + 0.41 * cos_g;
+                    let r_l = (0.30 + 0.34 * f).clamp(0.02, 0.95);
+                    let g_l = (0.36 + 0.32 * f).clamp(0.02, 0.95);
+                    let b_l = (0.52 + 0.24 * f).clamp(0.02, 0.95);
+                    rgb[idx] = (r_l.powf(1.0 / 2.2) * 255.0) as u8;
+                    rgb[idx + 1] = (g_l.powf(1.0 / 2.2) * 255.0) as u8;
+                    rgb[idx + 2] = (b_l.powf(1.0 / 2.2) * 255.0) as u8;
+                }
+            }
+        }
+        let img = LinearImage::decode(&rgb, cam.w, cam.h, RawFormat::SrgbRgb8, 8, 0).unwrap();
+        let sd = solve_sky_dome_with_exposure(
+            &img,
+            cam,
+            up_cam,
+            &perc,
+            PerceptionMode::StrictStatic,
+            SkyExposureMeta {
+                iso: Some(50.0),
+                exposure_s: Some(0.004),
+                ev100: Some(11.5),
+            },
+        )
+        .expect("Unobstructed upper sky above building should solve");
+        let solved_ray = V::from(sd.ray_cam).normalize();
+        let solved_el_deg = solved_ray.dot(&up).clamp(-1.0, 1.0).asin().to_degrees();
+        assert!(
+            solved_el_deg >= -8.5,
+            "Sun elevation must never walk to nadir: got {solved_el_deg} deg"
+        );
+        let ang_err_deg = solved_ray.dot(&sun_cam).clamp(-1.0, 1.0).acos().to_degrees();
+        assert!(
+            ang_err_deg < 22.0,
+            "Building-occluded Sun angular error too large: {ang_err_deg:.1} deg"
+        );
+
+        // Dim warm indoor ceiling frame must be rejected cleanly!
+        let mut indoor = vec![0u8; cam.w * cam.h * 3];
+        for y in 0..cam.h {
+            for x in 0..cam.w {
+                let idx = (y * cam.w + x) * 3;
+                indoor[idx] = 150;
+                indoor[idx + 1] = 142;
+                indoor[idx + 2] = 128;
+            }
+        }
+        let indoor_img =
+            LinearImage::decode(&indoor, cam.w, cam.h, RawFormat::SrgbRgb8, 8, 0).unwrap();
+        let indoor_res = solve_sky_dome_with_exposure(
+            &indoor_img,
+            cam,
+            up_cam,
+            &perc,
+            PerceptionMode::Hybrid,
+            SkyExposureMeta {
+                iso: Some(500.0),
+                exposure_s: Some(0.066),
+                ev100: Some(2.3),
+            },
+        );
+        assert!(indoor_res.is_err(), "Indoor ceiling must be rejected");
     }
 }

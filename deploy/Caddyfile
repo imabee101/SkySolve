@@ -1,4 +1,4 @@
-pnt.example.com {
+skysolve.imabee.com {
 	encode zstd gzip
 
 	request_body {
