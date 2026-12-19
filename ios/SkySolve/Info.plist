@@ -23,7 +23,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>SkySolveDefaultDomain</key>
-	<string></string>
+	<string>https://skysolve.imabee.com</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

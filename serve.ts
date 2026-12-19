@@ -481,6 +481,89 @@ function resolveClientIp(req: Request, srv: { requestIP(req: Request): { address
   return srv.requestIP(req)?.address ?? "unix";
 }
 
+function pemCertsFromChain(chainPath: string): string[] {
+  if (!existsSync(chainPath)) return [];
+  const txt = readFileSync(chainPath, "utf8");
+  const matches = txt.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  return matches.map((m) =>
+    m
+      .replace(/-----BEGIN CERTIFICATE-----/g, "")
+      .replace(/-----END CERTIFICATE-----/g, "")
+      .replace(/\s+/g, ""),
+  );
+}
+
+function buildAppleCaMobileconfig(): string | null {
+  if (!CERT || !existsSync(CERT)) return null;
+  const certs = pemCertsFromChain(CERT);
+  if (certs.length < 2) return null;
+  const rootB64 = certs[certs.length - 1];
+  const subB64 = certs.length >= 3 ? certs[1] : null;
+  const subEntry = subB64
+    ? `
+    <dict>
+      <key>PayloadCertificateFileName</key>
+      <string>appsynergy-intermediate-ca.cer</string>
+      <key>PayloadContent</key>
+      <data>${subB64}</data>
+      <key>PayloadDescription</key>
+      <string>AppSynergy Intermediate Sub-Root CA</string>
+      <key>PayloadDisplayName</key>
+      <string>AppSynergy Intermediate CA</string>
+      <key>PayloadIdentifier</key>
+      <string>com.imabee.skysolve.ca.intermediate</string>
+      <key>PayloadType</key>
+      <string>com.apple.security.pkcs1</string>
+      <key>PayloadUUID</key>
+      <string>7B6E8D1C-4B2A-4D88-9A11-223344556672</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+    </dict>`
+    : "";
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadCertificateFileName</key>
+      <string>appsynergy-root-ca.cer</string>
+      <key>PayloadContent</key>
+      <data>${rootB64}</data>
+      <key>PayloadDescription</key>
+      <string>AppSynergy Root CA for split-horizon imabee.com services</string>
+      <key>PayloadDisplayName</key>
+      <string>AppSynergy Root CA</string>
+      <key>PayloadIdentifier</key>
+      <string>com.imabee.skysolve.ca.root</string>
+      <key>PayloadType</key>
+      <string>com.apple.security.root</string>
+      <key>PayloadUUID</key>
+      <string>7B6E8D1C-4B2A-4D88-9A11-223344556671</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+    </dict>${subEntry}
+  </array>
+  <key>PayloadDescription</key>
+  <string>Installs the AppSynergy Root and Intermediate Sub-Root CA certificates for https://skysolve.imabee.com</string>
+  <key>PayloadDisplayName</key>
+  <string>SkySolve (AppSynergy PKI Trust)</string>
+  <key>PayloadIdentifier</key>
+  <string>com.imabee.skysolve.ca.profile</string>
+  <key>PayloadRemovalDisallowed</key>
+  <false/>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>7B6E8D1C-4B2A-4D88-9A11-223344556670</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>`;
+}
+
 async function handleHttpRequest(
   req: Request,
   srv: { requestIP(req: Request): { address: string } | null },
@@ -492,7 +575,20 @@ async function handleHttpRequest(
   const cors = buildCorsHeaders(req, publicOrigin);
   const clientIp = resolveClientIp(req, srv);
 
-    // 1. Liveness / Readiness Health Probe
+    // 1. Liveness / Readiness Health Probe & Apple iOS CA Trust Profile
+    if (path === "/ca.mobileconfig" && req.method === "GET") {
+      const profile = buildAppleCaMobileconfig();
+      if (!profile) return new Response("CA chain not configured", { status: 404 });
+      return new Response(profile, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/x-apple-aspen-config; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="skysolve-ca.mobileconfig"',
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
     if (path === "/healthz" && req.method === "GET") {
       const pntReady = existsSync(PNT_BIN);
       const trainReady = existsSync(TRAIN_BIN);
@@ -924,6 +1020,35 @@ const server = UNIX_SOCKET
 if (UNIX_SOCKET) {
   try {
     chmodSync(UNIX_SOCKET, 0o660);
+  } catch {}
+}
+
+if (CERT && KEY && !UNIX_SOCKET && Number(PORT || 443) === 443) {
+  try {
+    Bun.serve({
+      port: 80,
+      hostname: HOST || "0.0.0.0",
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/ca.mobileconfig") {
+          const profile = buildAppleCaMobileconfig();
+          if (profile) {
+            return new Response(profile, {
+              status: 200,
+              headers: {
+                "Content-Type": "application/x-apple-aspen-config; charset=utf-8",
+                "Content-Disposition": 'attachment; filename="skysolve-ca.mobileconfig"',
+              },
+            });
+          }
+        }
+        const origin = process.env.PUBLIC_ORIGIN || `https://${u.hostname}`;
+        return new Response(null, {
+          status: 308,
+          headers: { Location: `${origin}${u.pathname}${u.search}` },
+        });
+      },
+    });
   } catch {}
 }
 

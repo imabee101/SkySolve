@@ -20,6 +20,7 @@
 		BB000000000000000000000B /* OidcAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* OidcAuthManager.swift */; };
 		BB0000000000000000000010 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* index.html */; };
 		BB0000000000000000000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* Assets.xcassets */; };
+		BB0000000000000000000012 /* appsynergy-root-ca.cer in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* appsynergy-root-ca.cer */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,6 +38,7 @@
 		AA000000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000000000000000000010 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = index.html; sourceTree = "<group>"; };
 		AA0000000000000000000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA0000000000000000000012 /* appsynergy-root-ca.cer */ = {isa = PBXFileReference; lastKnownFileType = file; path = "appsynergy-root-ca.cer"; sourceTree = "<group>"; };
 		AA00000000000000000000FF /* SkySolve.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkySolve.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -108,6 +110,7 @@
 			children = (
 				AA0000000000000000000010 /* index.html */,
 				AA0000000000000000000011 /* Assets.xcassets */,
+				AA0000000000000000000012 /* appsynergy-root-ca.cer */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -180,6 +183,7 @@
 			files = (
 				BB0000000000000000000011 /* Assets.xcassets in Resources */,
 				BB0000000000000000000010 /* index.html in Resources */,
+				BB0000000000000000000012 /* appsynergy-root-ca.cer in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -252,6 +256,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WVCX47V5PG;
 				INFOPLIST_FILE = SkySolve/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -273,6 +278,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = WVCX47V5PG;
 				INFOPLIST_FILE = SkySolve/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (

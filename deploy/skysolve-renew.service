@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew SkySolve TLS leaf from Vault pki_int sub-root CA
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/skysolve/renew-tls.sh

@@ -125,7 +125,7 @@ final class TrainingApiClient: ObservableObject {
         var req = try buildRequest()
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-        let (data1, resp1) = try await URLSession.shared.data(for: req)
+        let (data1, resp1) = try await SkySolveTlsSession.shared.data(for: req)
         guard let http1 = resp1 as? HTTPURLResponse else {
             throw NSError(domain: "SkySolveAPI", code: 2, userInfo: [NSLocalizedDescriptionKey: "Non-HTTP response"])
         }
@@ -137,7 +137,7 @@ final class TrainingApiClient: ObservableObject {
         token = try await oidc.validAccessToken(for: domain, forceRefresh: true)
         var retryReq = try buildRequest()
         retryReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (data2, resp2) = try await URLSession.shared.data(for: retryReq)
+        let (data2, resp2) = try await SkySolveTlsSession.shared.data(for: retryReq)
         guard let http2 = resp2 as? HTTPURLResponse else {
             throw NSError(domain: "SkySolveAPI", code: 2, userInfo: [NSLocalizedDescriptionKey: "Non-HTTP response"])
         }

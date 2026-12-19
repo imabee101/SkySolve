@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily renewal check for SkySolve Vault pki_int TLS certificate
+
+[Timer]
+OnCalendar=*-*-* 04:17:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

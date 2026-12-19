@@ -11,6 +11,55 @@ import UIKit
 /// - Hardware-backed cryptographic `id_token` verification (`RS256` RSA & `ES256` P-256 via `SecKeyVerifySignature` + `nonce` + `at_hash`)
 /// - Device-only iOS Keychain storage (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`)
 /// - Single-flight concurrency-coalesced `refresh_token` rotation.
+/// URLSession configured to merge the bundled public `appsynergy-root-ca.cer` anchor
+/// with iOS's system root trust store (`SecTrustSetAnchorCertificatesOnly(_, false)`),
+/// performing full cryptographic chain, SAN hostname, and expiration validation (`SecTrustEvaluateWithError`).
+final class SkySolveTlsDelegate: NSObject, URLSessionDelegate {
+    private let extraAnchors: [SecCertificate] = {
+        guard let url = Bundle.main.url(forResource: "appsynergy-root-ca", withExtension: "cer"),
+              let data = try? Data(contentsOf: url),
+              let cert = SecCertificateCreateWithData(nil, data as CFData) else {
+            return []
+        }
+        return [cert]
+    }()
+
+    func urlSession(
+        _ session: URLSession,
+        didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let trust = challenge.protectionSpace.serverTrust,
+              !extraAnchors.isEmpty else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+
+        SecTrustSetAnchorCertificates(trust, extraAnchors as CFArray)
+        SecTrustSetAnchorCertificatesOnly(trust, false)
+
+        let policy = SecPolicyCreateSSL(true, challenge.protectionSpace.host as CFString)
+        SecTrustSetPolicies(trust, policy)
+
+        var cfError: CFError?
+        if SecTrustEvaluateWithError(trust, &cfError) {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+        } else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+        }
+    }
+}
+
+enum SkySolveTlsSession {
+    private static let delegate = SkySolveTlsDelegate()
+    static let shared: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.waitsForConnectivity = false
+        return URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+    }()
+}
+
 @MainActor
 final class OidcAuthManager: NSObject, ObservableObject {
     struct AuthBootstrap: Codable {
@@ -338,7 +387,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
                 URLQueryItem(name: "token", value: tok),
             ]
             req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
-            _ = try? await URLSession.shared.data(for: req)
+            _ = try? await SkySolveTlsSession.shared.data(for: req)
         }
     }
 
@@ -356,7 +405,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
         if let bootUrl = URL(string: "\(origin)/api/auth/config") {
             var req = URLRequest(url: bootUrl)
             req.timeoutInterval = 8
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
+            if let (data, resp) = try? await SkySolveTlsSession.shared.data(for: req),
                let http = resp as? HTTPURLResponse, http.statusCode == 200 {
                 bootstrap = try? JSONDecoder().decode(AuthBootstrap.self, from: data)
             }
@@ -370,7 +419,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
 
         var dReq = URLRequest(url: discUrl)
         dReq.timeoutInterval = 10
-        let (dData, dResp) = try await URLSession.shared.data(for: dReq)
+        let (dData, dResp) = try await SkySolveTlsSession.shared.data(for: dReq)
         guard let dHttp = dResp as? HTTPURLResponse, dHttp.statusCode == 200 else {
             throw OidcError.invalidDiscovery("HTTP \((dResp as? HTTPURLResponse)?.statusCode ?? 0)")
         }
@@ -385,7 +434,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
         }
         var jReq = URLRequest(url: jwksUrl)
         jReq.timeoutInterval = 10
-        let (jData, jResp) = try await URLSession.shared.data(for: jReq)
+        let (jData, jResp) = try await SkySolveTlsSession.shared.data(for: jReq)
         guard let jHttp = jResp as? HTTPURLResponse, jHttp.statusCode == 200 else {
             throw OidcError.invalidDiscovery("JWKS HTTP \((jResp as? HTTPURLResponse)?.statusCode ?? 0)")
         }
@@ -451,7 +500,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
         ]
         req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await SkySolveTlsSession.shared.data(for: req)
         let codeStatus = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard codeStatus == 200 else {
             let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error_description"] as? String
@@ -483,7 +532,7 @@ final class OidcAuthManager: NSObject, ObservableObject {
         ]
         req.httpBody = form.percentEncodedQuery?.data(using: .utf8)
 
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await SkySolveTlsSession.shared.data(for: req)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             throw OidcError.tokenExchangeFailed("Refresh HTTP \(status)")
