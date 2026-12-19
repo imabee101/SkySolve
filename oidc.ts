@@ -1424,7 +1424,7 @@ export class SkySolveOidcService {
     const isOidcRoute =
       path === "/.well-known/openid-configuration" ||
       path === "/.well-known/jwks.json" ||
-      path.startsWith("/oauth/");
+      (path.startsWith("/oauth/") && path !== "/oauth/callback");
     if (!isOidcRoute) return null;
 
     if (req.method === "OPTIONS") {
