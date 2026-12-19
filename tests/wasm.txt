@@ -1,0 +1,2 @@
+WASM inspection isolation, synthetic image pair, UTC, elapsed time and reset passed.
+WASM 28 held-out indoor queries passed. Max local error in metres 0.02897831972105671

@@ -1,0 +1,1 @@
+Tracks: 5000 Candidates: 8192 random vs trained bit mismatch for pairs and non-pairs: (np.float64(0.09970546875), np.float64(0.49829453125)) (np.float64(0.0896078125), np.float64(0.5005828125))

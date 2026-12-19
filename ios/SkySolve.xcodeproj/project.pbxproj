@@ -1,0 +1,315 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		BB0000000000000000000001 /* SkySolveApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* SkySolveApp.swift */; };
+		BB0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000002 /* ContentView.swift */; };
+		BB0000000000000000000003 /* SkySolveWebContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000003 /* SkySolveWebContainer.swift */; };
+		BB0000000000000000000004 /* TrainingStudioSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000004 /* TrainingStudioSheet.swift */; };
+		BB0000000000000000000005 /* MotionSensorHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* MotionSensorHub.swift */; };
+		BB0000000000000000000006 /* OpticsCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000006 /* OpticsCaptureEngine.swift */; };
+		BB0000000000000000000007 /* TrainingGroundTruth.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000007 /* TrainingGroundTruth.swift */; };
+		BB0000000000000000000008 /* OpticsWebBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000008 /* OpticsWebBridge.swift */; };
+		BB0000000000000000000009 /* SkyPackEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* SkyPackEncoder.swift */; };
+		BB000000000000000000000A /* TrainingApiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000A /* TrainingApiClient.swift */; };
+		BB000000000000000000000B /* OidcAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* OidcAuthManager.swift */; };
+		BB0000000000000000000010 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* index.html */; };
+		BB0000000000000000000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		AA0000000000000000000001 /* SkySolveApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkySolveApp.swift; sourceTree = "<group>"; };
+		AA0000000000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000003 /* SkySolveWebContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkySolveWebContainer.swift; sourceTree = "<group>"; };
+		AA0000000000000000000004 /* TrainingStudioSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingStudioSheet.swift; sourceTree = "<group>"; };
+		AA0000000000000000000005 /* MotionSensorHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionSensorHub.swift; sourceTree = "<group>"; };
+		AA0000000000000000000006 /* OpticsCaptureEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpticsCaptureEngine.swift; sourceTree = "<group>"; };
+		AA0000000000000000000007 /* TrainingGroundTruth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingGroundTruth.swift; sourceTree = "<group>"; };
+		AA0000000000000000000008 /* OpticsWebBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpticsWebBridge.swift; sourceTree = "<group>"; };
+		AA0000000000000000000009 /* SkyPackEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkyPackEncoder.swift; sourceTree = "<group>"; };
+		AA000000000000000000000A /* TrainingApiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingApiClient.swift; sourceTree = "<group>"; };
+		AA000000000000000000000B /* OidcAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OidcAuthManager.swift; sourceTree = "<group>"; };
+		AA000000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AA0000000000000000000010 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = index.html; sourceTree = "<group>"; };
+		AA0000000000000000000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		AA00000000000000000000FF /* SkySolve.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkySolve.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD0000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				DD0000000000000000000002 /* SkySolve */,
+				DD0000000000000000000009 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000000000000000000002 /* SkySolve */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000001 /* SkySolveApp.swift */,
+				AA000000000000000000000F /* Info.plist */,
+				DD0000000000000000000003 /* UI */,
+				DD0000000000000000000004 /* Sensors */,
+				DD0000000000000000000005 /* Bridge */,
+				DD0000000000000000000006 /* Resources */,
+			);
+			path = SkySolve;
+			sourceTree = "<group>";
+		};
+		DD0000000000000000000003 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000002 /* ContentView.swift */,
+				AA0000000000000000000003 /* SkySolveWebContainer.swift */,
+				AA0000000000000000000004 /* TrainingStudioSheet.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		DD0000000000000000000004 /* Sensors */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000005 /* MotionSensorHub.swift */,
+				AA0000000000000000000006 /* OpticsCaptureEngine.swift */,
+				AA0000000000000000000007 /* TrainingGroundTruth.swift */,
+			);
+			path = Sensors;
+			sourceTree = "<group>";
+		};
+		DD0000000000000000000005 /* Bridge */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000008 /* OpticsWebBridge.swift */,
+				AA0000000000000000000009 /* SkyPackEncoder.swift */,
+				AA000000000000000000000A /* TrainingApiClient.swift */,
+				AA000000000000000000000B /* OidcAuthManager.swift */,
+			);
+			path = Bridge;
+			sourceTree = "<group>";
+		};
+		DD0000000000000000000006 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				AA0000000000000000000010 /* index.html */,
+				AA0000000000000000000011 /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		DD0000000000000000000009 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA00000000000000000000FF /* SkySolve.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		EE0000000000000000000001 /* SkySolve */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = FF0000000000000000000002 /* Build configuration list for PBXNativeTarget "SkySolve" */;
+			buildPhases = (
+				CC0000000000000000000002 /* Sources */,
+				CC0000000000000000000001 /* Frameworks */,
+				CC0000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SkySolve;
+			productName = SkySolve;
+			productReference = AA00000000000000000000FF /* SkySolve.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE0000000000000000000000 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1540;
+				LastUpgradeCheck = 1540;
+				TargetAttributes = {
+					EE0000000000000000000001 = {
+						CreatedOnToolsVersion = 15.4;
+					};
+				};
+			};
+			buildConfigurationList = FF0000000000000000000001 /* Build configuration list for PBXProject "SkySolve" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = DD0000000000000000000001;
+			productRefGroup = DD0000000000000000000009 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				EE0000000000000000000001 /* SkySolve */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CC0000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BB0000000000000000000011 /* Assets.xcassets in Resources */,
+				BB0000000000000000000010 /* index.html in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		CC0000000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BB0000000000000000000001 /* SkySolveApp.swift in Sources */,
+				BB0000000000000000000002 /* ContentView.swift in Sources */,
+				BB0000000000000000000003 /* SkySolveWebContainer.swift in Sources */,
+				BB0000000000000000000004 /* TrainingStudioSheet.swift in Sources */,
+				BB0000000000000000000005 /* MotionSensorHub.swift in Sources */,
+				BB0000000000000000000006 /* OpticsCaptureEngine.swift in Sources */,
+				BB0000000000000000000007 /* TrainingGroundTruth.swift in Sources */,
+				BB0000000000000000000008 /* OpticsWebBridge.swift in Sources */,
+				BB0000000000000000000009 /* SkyPackEncoder.swift in Sources */,
+				BB000000000000000000000A /* TrainingApiClient.swift in Sources */,
+				BB000000000000000000000B /* OidcAuthManager.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		FF0000000000000000000010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		FF0000000000000000000011 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		FF0000000000000000000020 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = SkySolve/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.skysolve.pnt;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		FF0000000000000000000021 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = SkySolve/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.skysolve.pnt;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		FF0000000000000000000001 /* Build configuration list for PBXProject "SkySolve" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000000000000000000010 /* Debug */,
+				FF0000000000000000000011 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		FF0000000000000000000002 /* Build configuration list for PBXNativeTarget "SkySolve" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FF0000000000000000000020 /* Debug */,
+				FF0000000000000000000021 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = EE0000000000000000000000 /* Project object */;
+}
