@@ -10,7 +10,7 @@ import UIKit
 ///   with super-pixel photon-summing to compact 16-bit linear Bayer (`RGGB`/`BGGR`/`GRBG`/`GBRG`) + optional full `.DNG`
 /// - Exact optical intrinsics from `AVCameraCalibrationData` / `CMSampleBuffer` attachments
 /// - `ARKit` LiDAR RGB-D survey mode (`ARFrame.sceneDepth`) for 3D scene atlas generation.
-final class OpticsCaptureEngine: NSObject, ObservableObject {
+final class OpticsCaptureEngine: NSObject, ObservableObject, @unchecked Sendable {
     enum LensChoice: String, CaseIterable, Identifiable {
         case ultraWide = "iphone15pro_0.5x"
         case main1x = "iphone15pro_1x"
@@ -135,10 +135,8 @@ final class OpticsCaptureEngine: NSObject, ObservableObject {
                     self.captureSession.addOutput(self.videoOutput)
                 }
                 if let conn = self.videoOutput.connection(with: .video) {
-                    if #available(iOS 17.0, *), conn.isVideoRotationAngleSupported(90) {
+                    if conn.isVideoRotationAngleSupported(90) {
                         conn.videoRotationAngle = 90
-                    } else if conn.isVideoOrientationSupported {
-                        conn.videoOrientation = .portrait
                     }
                     if conn.isCameraIntrinsicMatrixDeliverySupported {
                         conn.isCameraIntrinsicMatrixDeliveryEnabled = true

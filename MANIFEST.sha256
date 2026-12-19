@@ -22,7 +22,7 @@ aa10a6554f23dfea84db9e573b9c6c03813c00681f8a6b9e097ddeaa9015e86f  ./deploy/skyso
 5e56028fe3e6b6d0a9106b3194a1b46f2710e99a26dc02d9aede0fbe8c4f6eb8  ./dist/manifest.webmanifest
 b41e01aa015f8fb5996ddb8231895457def9b8386c374edc5d223279d631c908  ./dist/sw.js
 14763dd305493abcbe2cb87dcab42f1da65e8dbbf43475a26d8f142ee6649b1e  ./docs/assets/logo.png
-971e44cf2dd66e515d90b65ae7569a351aa05b0caa58ec6f6f9be5fd8f5f6d67  ./ios/SkySolve.xcodeproj/project.pbxproj
+7385f981c3bf9b78e1d79da22d18b8ed8cfab9c0a13f7b43930f60f7b2789fab  ./ios/SkySolve.xcodeproj/project.pbxproj
 be1534a473a42e729eea0c087535190235e2f569c0d11dc351e40bc79dfee80a  ./ios/SkySolve/Bridge/OidcAuthManager.swift
 d764ba3401d25b6d5d6730cc3420f61dc489432981127775f4dcc0e3320e55f4  ./ios/SkySolve/Bridge/OpticsWebBridge.swift
 c91798e554b51c9a4e3b6e5662067be6c9e40df8117d345d985607cd0847c7fc  ./ios/SkySolve/Bridge/SkyPackEncoder.swift
@@ -34,14 +34,15 @@ d350eeea4507d45e30a9f2e74966781d43ed0cc5c75ece7afe27614e077ba161  ./ios/SkySolve
 4a506416993f607870e8d9e43d99f5c54d4a93a8361620677ff64f375d4d2303  ./ios/SkySolve/Resources/appsynergy-root-ca.cer
 3a0001550543954b175b52cd687df5dc74a1a5bedcfb27c8b92e74caeff174d4  ./ios/SkySolve/Resources/index.html
 45205e41b85d578e1846ab644a259d3ea57996a7029115c47f72b4a2a31b5e66  ./ios/SkySolve/Sensors/MotionSensorHub.swift
-b65330c419ad50fef20e8620b4f5ccbd0317d3137938f180a97edc0abcac4f7d  ./ios/SkySolve/Sensors/OpticsCaptureEngine.swift
+3fda11715705ceb7ac71a7a751bd631d690d458e7f8453f2b17e2da60bdf6802  ./ios/SkySolve/Sensors/OpticsCaptureEngine.swift
 3f1ed5ea562cd99f060181da84317692890e2388ce8639a44092fb0ba77fefce  ./ios/SkySolve/Sensors/TrainingGroundTruth.swift
 d6a17bf8e842cc6aa083b04406a5987e5a42febfabcd92c3a82544c658e66f13  ./ios/SkySolve/SkySolveApp.swift
 3c7148f95574449df9e4cf4516533fe5462817d8fefd8d007b0092e05a779075  ./ios/SkySolve/UI/ContentView.swift
 4f22f635d148cce1116129b00d48f71127ad688fbff03cc60581f9751cca16d7  ./ios/SkySolve/UI/SkySolveWebContainer.swift
 bbc83baaf55783e30b36ea67ffb8d2b5ad5b6d2dfdd7bf26f6610513364a25eb  ./ios/SkySolve/UI/TrainingStudioSheet.swift
 a55684e89b203febf568afb6232cd917c7bc0f633237f082f73a49c38b4ecd42  ./ios/SkySolveCore/skysolve.h
-6230b8e62f25b3d2a43b867c53d7e7aede57c880416c0c39f283dd34be87143d  ./ios/project.yml
+ae834e3d516d57c18b32695a2a5c9480051e1520ea294e9b04150824b77e105f  ./ios/deploy-device.sh
+f45e84ddf0c4731b5ade93d2c19c4f12a73bc444e815edf00b6762e146f74a05  ./ios/project.yml
 9741b3bb57cd0f503f9bdcb838f66ba6f7db9fc4bddaece07fb9f1a2853ad996  ./ios/scripts/build_rust_ios.sh
 3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5  ./notices/approx-0.5.1.txt
 2267768a2824e22d8f87997cfd1c3a71320870aa269197490960685e0986803e  ./notices/autocfg-1.5.2.txt

@@ -17,7 +17,8 @@ targets:
       path: SkySolve/Info.plist
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.skysolve.pnt
+        DEVELOPMENT_TEAM: "WVCX47V5PG"
+        PRODUCT_BUNDLE_IDENTIFIER: com.imabee.skysolve
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
