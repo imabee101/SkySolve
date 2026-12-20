@@ -475,13 +475,80 @@ function renderModelsSection(data: Record<string, any>): void {
 }
 
 function renderLayersSection(data: Record<string, any>): void {
-  const layers: Array<Record<string, any>> = data.layers || [];
+  const tileInfo = data.tiles || {};
+  const s3 = tileInfo.s3 || {};
+  const manifest = tileInfo.manifest || {};
+  const cache = tileInfo.cache || {};
+  const gaz = tileInfo.gazetteer || {};
+
+  byId("tileS3Status").textContent = s3.configured
+    ? s3.healthy
+      ? `Online (${s3.latency_ms ?? 0} ms)`
+      : "Degraded"
+    : "Local Cache";
+
+  const sync = manifest.planet_sync;
+  if (manifest.planet_vector_key) {
+    byId("tilePlanetStatus").textContent = "Planet v4 (z0–z15)";
+  } else if (sync?.status === "syncing" && sync?.total_bytes) {
+    const pct = Math.round(((sync.uploaded_bytes || 0) / sync.total_bytes) * 100);
+    byId("tilePlanetStatus").textContent = `Base z7 + Sync ${pct}%`;
+  } else if (manifest.base_vector_key) {
+    byId("tilePlanetStatus").textContent = "Base z7 + Read-Through";
+  } else {
+    byId("tilePlanetStatus").textContent = tileInfo.upstream_readthrough
+      ? "Read-Through Active"
+      : "Offline Earth";
+  }
+
+  byId("tileTerrainStatus").textContent = manifest.base_terrain_key
+    ? "Mapterhorn 512px"
+    : tileInfo.upstream_readthrough
+      ? "Mapterhorn Live"
+      : "Flat Fallback";
+
+  const totalCacheBytes = Number(cache.l1_bytes || 0) + Number(cache.l2_bytes || 0);
+  byId("tileCacheBytes").textContent = formatBytes(totalCacheBytes);
+
+  const hits =
+    Number(cache.hits_l1 || 0) +
+    Number(cache.hits_l2 || 0) +
+    Number(cache.hits_s3_pmtiles || 0) +
+    Number(cache.hits_s3_cache || 0);
+  const totalReqs = hits + Number(cache.fills_upstream || 0);
+  byId("tileCacheHitRate").textContent =
+    totalReqs > 0 ? `${Math.round((hits / totalReqs) * 100)}% (${totalReqs})` : "Ready";
+
+  byId("tileGazetteerCount").textContent =
+    typeof gaz.indexed_places === "number"
+      ? `${gaz.indexed_places.toLocaleString()} places`
+      : "—";
+
+  const pmtilesRegions: Array<Record<string, any>> = Array.isArray(manifest.regions)
+    ? manifest.regions.map((r: any) => ({
+        id: r.id,
+        kind: "pmtiles",
+        name: r.name,
+        bytes: r.bytes,
+        min_zoom: r.min_zoom,
+        max_zoom: r.max_zoom,
+        // RegionalPackMeta bbox is [minLon, minLat, maxLon, maxLat]; normalize display to [minLat, minLon, maxLat, maxLon]
+        bbox: Array.isArray(r.bbox) ? [r.bbox[1], r.bbox[0], r.bbox[3], r.bbox[2]] : null,
+        uploaded_at: r.uploaded_at,
+        uploaded_by: r.uploaded_by,
+      }))
+    : [];
+
+  const layers: Array<Record<string, any>> = [
+    ...pmtilesRegions,
+    ...(data.layers || []),
+  ];
   const tbody = byId("layersTableBody");
   if (layers.length === 0) {
     renderEmptyRow(
       tbody,
       6,
-      "No regional street extracts or 3D scene atlases published yet.",
+      "No regional PMTiles archives, street extracts, or 3D scene atlases published yet.",
     );
     return;
   }
@@ -494,15 +561,23 @@ function renderLayersSection(data: Record<string, any>): void {
 
     const tdKind = document.createElement("td");
     const badge = document.createElement("span");
-    badge.className = l.kind === "osm" ? "badge ok" : "badge warn";
-    badge.textContent = l.kind === "osm" ? "Vector Streets (.osm)" : "3D Scene (.atlas)";
+    badge.className =
+      l.kind === "pmtiles" ? "badge ok" : l.kind === "osm" ? "badge ok" : "badge warn";
+    badge.textContent =
+      l.kind === "pmtiles"
+        ? "PMTiles v4 (S3)"
+        : l.kind === "osm"
+          ? "Vector Streets (.osm)"
+          : "3D Scene (.atlas)";
     tdKind.appendChild(badge);
 
     const tdCount = document.createElement("td");
     tdCount.textContent =
-      l.kind === "osm"
-        ? `${l.feature_count} ways (${formatBytes(l.bytes)})`
-        : `${l.feature_count} views (${formatBytes(l.bytes)})`;
+      l.kind === "pmtiles"
+        ? `z${l.min_zoom ?? 0}–z${l.max_zoom ?? 15} (${formatBytes(l.bytes)})`
+        : l.kind === "osm"
+          ? `${l.feature_count} ways (${formatBytes(l.bytes)})`
+          : `${l.feature_count} views (${formatBytes(l.bytes)})`;
 
     const tdBbox = document.createElement("td");
     tdBbox.textContent = Array.isArray(l.bbox)
@@ -787,7 +862,32 @@ async function initAdminConsole(): Promise<void> {
     downloadAdminModel().catch((e) => showToast(e?.message ?? String(e)));
   });
 
-  // Map Coverage (.osm & .atlas)
+  // Map Coverage (.pmtiles, .osm & .atlas)
+  const pmtilesInput = byId<HTMLInputElement>("pmtilesFileInput");
+  byId("uploadPmtilesBtn").addEventListener("click", () => {
+    pmtilesInput.value = "";
+    pmtilesInput.click();
+  });
+  pmtilesInput.addEventListener("change", async () => {
+    const f = pmtilesInput.files?.[0];
+    if (!f) return;
+    const label =
+      byId<HTMLInputElement>("pmtilesLayerName").value.trim() ||
+      f.name.replace(/\.pmtiles$/i, "");
+    showToast(`Uploading PMTiles archive ${f.name} to S3 tile cascade…`);
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const out = await uploadAdminLayer("pmtiles", label, bytes);
+      byId<HTMLInputElement>("pmtilesLayerName").value = "";
+      showToast(
+        `Published PMTiles pack '${out.pack.name}' (z${out.pack.min_zoom}–z${out.pack.max_zoom}).`,
+      );
+      await refreshAll();
+    } catch (e: any) {
+      showToast(e?.message ?? String(e));
+    }
+  });
+
   const osmInput = byId<HTMLInputElement>("osmFileInput");
   byId("uploadOsmBtn").addEventListener("click", () => {
     osmInput.value = "";

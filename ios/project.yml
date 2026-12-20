@@ -11,7 +11,13 @@ targets:
       - path: SkySolve
         excludes:
           - "Resources/index.html"
+          - "Resources/maplibre-worker.js"
+          - "Resources/rtl-text.js"
       - path: SkySolve/Resources/index.html
+        buildPhase: resources
+      - path: SkySolve/Resources/maplibre-worker.js
+        buildPhase: resources
+      - path: SkySolve/Resources/rtl-text.js
         buildPhase: resources
     info:
       path: SkySolve/Info.plist

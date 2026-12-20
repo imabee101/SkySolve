@@ -54,7 +54,7 @@ def verify_http_rbac_and_bundles(origin: str) -> None:
         assert token not in html, f"Forbidden system/admin UI token leaked into consumer bundle: {token}"
 
     # 2. Unauthenticated admin routes must return 401
-    for path in ["/api/admin/overview", "/api/admin/captures", "/api/admin/layers", "/api/admin/users"]:
+    for path in ["/api/admin/overview", "/api/admin/captures", "/api/admin/layers", "/api/admin/tiles/status", "/api/admin/users"]:
         code, _, _ = http_req(f"{origin}{path}")
         assert code == 401, f"Expected 401 for unauthenticated {path}, got {code}"
 
@@ -69,9 +69,17 @@ def verify_http_rbac_and_bundles(origin: str) -> None:
     contrib_cookie = extract_cookie(hdrs)
     assert contrib_cookie, "Missing session cookie for contributor"
 
-    for path in ["/api/admin/overview", "/api/admin/layers", "/api/admin/users"]:
+    for path in ["/api/admin/overview", "/api/admin/layers", "/api/admin/tiles/status", "/api/admin/users"]:
         code, _, _ = http_req(f"{origin}{path}", headers={"Cookie": contrib_cookie})
         assert code == 403, f"Expected 403 for contributor on {path}, got {code}"
+
+    code, _, _ = http_req(
+        f"{origin}/api/admin/layers/pmtiles",
+        method="POST",
+        body=b"PMTiles_forbidden_check",
+        headers={"Cookie": contrib_cookie, "Origin": origin, "Content-Type": "application/octet-stream"},
+    )
+    assert code == 403, f"Expected 403 for contributor pmtiles upload, got {code}"
 
     code, _, _ = http_req(
         f"{origin}/api/admin/training/retrain",
@@ -209,7 +217,7 @@ def verify_http_rbac_and_bundles(origin: str) -> None:
     layer_json = json.loads(layer_body)
     assert layer_json["layer"]["feature_count"] == 1
 
-    # 5. Public consumer coverage endpoint serves pre-indexed ways + ETag 304 caching
+    # 5. Public consumer coverage, geocode, worker, and tile endpoints
     code, cov_hdrs, cov_raw = http_req(f"{origin}/api/public/coverage?lat=37.775&lon=-122.418")
     assert code == 200
     cov = json.loads(cov_raw)
@@ -222,6 +230,24 @@ def verify_http_rbac_and_bundles(origin: str) -> None:
     )
     assert code304 == 304
 
+    code_wkr, wkr_hdrs, wkr_raw = http_req(f"{origin}/maplibre-worker.js")
+    assert code_wkr == 200 and len(wkr_raw) > 100_000, f"Worker route failed: {code_wkr}"
+    wkr_ct = next((v for k, v in wkr_hdrs.items() if k.lower() == "content-type"), "")
+    assert "javascript" in wkr_ct
+
+    code_geo, _, geo_raw = http_req(f"{origin}/api/public/geocode?q=Market+Street&lat=37.775&lon=-122.418")
+    assert code_geo == 200 and json.loads(geo_raw)["results"][0]["name"] == "Market Street"
+
+    code_rev, _, rev_raw = http_req(f"{origin}/api/public/geocode/reverse?lat=37.775&lon=-122.419")
+    assert code_rev == 200 and "Market Street" in json.loads(rev_raw)["label"]
+
+    code_spr, _, _ = http_req(f"{origin}/api/public/tiles/sprites/light@2x.json")
+    assert code_spr == 200
+    code_dem, _, dem_raw = http_req(f"{origin}/api/public/tiles/terrain/2/1/1.webp")
+    assert code_dem == 200 and len(dem_raw) > 20
+    code_adm_tiles, _, adm_tiles_raw = http_req(f"{origin}/api/admin/tiles/status", headers={"Cookie": admin_cookie})
+    assert code_adm_tiles == 200 and json.loads(adm_tiles_raw)["ok"] is True
+
 
 def run_browser_verification(origin: str, screen_dir: str | None) -> None:
     from playwright.sync_api import sync_playwright
@@ -232,7 +258,13 @@ def run_browser_verification(origin: str, screen_dir: str | None) -> None:
         if candidates:
             chrome_path = str(candidates[-1])
 
-    media_flags = ["--use-" + "fake-device-for-media-stream", "--use-" + "fake-ui-for-media-stream"]
+    media_flags = [
+        "--use-" + "fake-device-for-media-stream",
+        "--use-" + "fake-ui-for-media-stream",
+        "--enable-webgl",
+        "--ignore-gpu-blocklist",
+        "--use-angle=swiftshader",
+    ]
     with sync_playwright() as pw:
         launch_kwargs = {"args": media_flags}
         if chrome_path and pathlib.Path(chrome_path).exists():
@@ -354,6 +386,7 @@ def main() -> None:
             "PORT": str(port),
             "HOST": "127.0.0.1",
             "PUBLIC_ORIGIN": origin,
+            "TILE_UPSTREAM_READTHROUGH": "false",
         }
         subprocess.run(
             ["bun", "serve.ts", "user", "create", "opsadmin", "--role", "admin"],

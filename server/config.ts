@@ -15,6 +15,32 @@ export const CAPTURES_DIR = join(DATA_DIR, "captures");
 export const MODELS_DIR = join(DATA_DIR, "models");
 export const JOBS_DIR = join(DATA_DIR, "jobs");
 export const LAYERS_DIR = join(DATA_DIR, "layers");
+export const TILES_DIR = join(DATA_DIR, "tiles");
+
+export const S3_ENDPOINT = process.env.S3_ENDPOINT
+  ? normalizeOriginUrl(process.env.S3_ENDPOINT)
+  : undefined;
+export const S3_BUCKET = (process.env.S3_BUCKET || "skysolve-maps").trim();
+export const S3_REGION = (process.env.S3_REGION || "us-east-1").trim();
+export const S3_ACCESS_KEY_ID = process.env.S3_ACCESS_KEY_ID?.trim() || undefined;
+export const S3_SECRET_ACCESS_KEY = process.env.S3_SECRET_ACCESS_KEY?.trim() || undefined;
+
+export const TILE_L1_MAX_BYTES = Math.max(
+  16 * 1024 * 1024,
+  Number(process.env.TILE_L1_MAX_BYTES || 128 * 1024 * 1024),
+);
+export const TILE_L2_MAX_BYTES = Math.max(
+  64 * 1024 * 1024,
+  Number(process.env.TILE_L2_MAX_BYTES || 4 * 1024 * 1024 * 1024),
+);
+export const TILE_UPSTREAM_READTHROUGH =
+  process.env.TILE_UPSTREAM_READTHROUGH !== "false";
+export const PROTOMAPS_UPSTREAM_PLANET_URL =
+  process.env.PROTOMAPS_UPSTREAM_PLANET_URL ||
+  "https://build.protomaps.com/20261219.pmtiles";
+export const MAPTERHORN_UPSTREAM_TILE_URL = (
+  process.env.MAPTERHORN_UPSTREAM_TILE_URL || "https://tiles.mapterhorn.com"
+).replace(/\/+$/, "");
 
 export const PNT_BIN = process.env.SKYSOLVE_PNT_BIN || "target/release/skysolve_pnt";
 export const TRAIN_BIN = process.env.SKYSOLVE_TRAIN_BIN || "target/release/train_pnt";
@@ -51,6 +77,7 @@ export function ensureDataDirectories(): void {
     MODELS_DIR,
     JOBS_DIR,
     LAYERS_DIR,
+    TILES_DIR,
   ]) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }

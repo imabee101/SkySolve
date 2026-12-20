@@ -11,11 +11,13 @@ WorkingDirectory=/home/imma/projects/SkySolve
 StateDirectory=skysolve
 StateDirectoryMode=0700
 
+EnvironmentFile=-/etc/skysolve/s3.env
 Environment=PUBLIC_ORIGIN=https://skysolve.imabee.com
 Environment=HOST=192.168.101.9
 Environment=PORT=443
 Environment=CERT=/etc/skysolve/tls/fullchain.pem
 Environment=KEY=/etc/skysolve/tls/key.pem
+Environment=NODE_EXTRA_CA_CERTS=/etc/skysolve/tls/root-ca.pem
 Environment=SKYSOLVE_DATA_DIR=/var/lib/skysolve
 Environment=SKYSOLVE_PNT_BIN=/home/imma/projects/SkySolve/target/release/skysolve_pnt
 Environment=SKYSOLVE_TRAIN_BIN=/home/imma/projects/SkySolve/target/release/train_pnt

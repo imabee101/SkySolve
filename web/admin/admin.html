@@ -305,33 +305,54 @@
         </article>
       </section>
 
-      <!-- SECTION 4: Map Coverage (Server-Managed .osm & .atlas) -->
+      <!-- SECTION 4: Map Coverage (S3 PMTiles Backbone + Server-Managed .osm & .atlas) -->
       <section id="sec-layers" class="sec-panel" hidden>
+        <div class="kpi-grid">
+          <div class="kpi-card"><small>S3 Object Store</small><strong id="tileS3Status">Checking…</strong></div>
+          <div class="kpi-card"><small>Vector Basemap</small><strong id="tilePlanetStatus">—</strong></div>
+          <div class="kpi-card"><small>Terrain DEM</small><strong id="tileTerrainStatus">—</strong></div>
+          <div class="kpi-card"><small>L1 + L2 Cache</small><strong id="tileCacheBytes">0 KB</strong></div>
+          <div class="kpi-card"><small>Cache Hit Ratio</small><strong id="tileCacheHitRate">—</strong></div>
+          <div class="kpi-card"><small>FTS5 Gazetteer</small><strong id="tileGazetteerCount">—</strong></div>
+        </div>
+
         <div class="two-col">
+          <article class="card">
+            <div class="card-head">
+              <h2>Publish Regional PMTiles Vector Archive</h2>
+            </div>
+            <p class="muted-copy">Uploads high-zoom (z0–z15) Protomaps v4 `.pmtiles` regional extracts directly into S3 (`skysolve-maps`) and the multi-tier server tile cascade.</p>
+            <div class="inline-upload">
+              <input type="text" id="pmtilesLayerName" placeholder="Metro / region label" aria-label="PMTiles region label">
+              <input type="file" id="pmtilesFileInput" accept=".pmtiles" hidden>
+              <button type="button" id="uploadPmtilesBtn" class="btn-accent">Upload .pmtiles</button>
+            </div>
+          </article>
+
           <article class="card">
             <div class="card-head">
               <h2>Publish OpenStreetMap Vector Coverage</h2>
             </div>
-            <p class="muted-copy">Compiles and indexes street, building, park, and water geometry on the server. Consumer web and iOS devices automatically cache published regions in the background.</p>
+            <p class="muted-copy">Compiles and indexes custom street, building, park, and water geometry on the server. Consumer web and iOS devices cache published regions automatically.</p>
             <div class="inline-upload">
               <input type="text" id="osmLayerName" placeholder="Region label (e.g. Downtown SF)" aria-label="OSM region label">
               <input type="file" id="osmFileInput" accept=".osm,.xml" hidden>
               <button type="button" id="uploadOsmBtn" class="btn-accent">Upload .osm XML</button>
             </div>
           </article>
-
-          <article class="card">
-            <div class="card-head">
-              <h2>Publish 3D Visual Relocalization Atlas</h2>
-            </div>
-            <p class="muted-copy">Publishes calibrated LiDAR / RGB-D 3D scene packs for automatic sub-decimeter visual relocalization on consumer clients.</p>
-            <div class="inline-upload">
-              <input type="text" id="atlasLayerName" placeholder="Facility / street block label" aria-label="Atlas region label">
-              <input type="file" id="atlasFileInput" accept=".atlas,.json" hidden>
-              <button type="button" id="uploadAtlasBtn" class="btn-accent">Upload .atlas</button>
-            </div>
-          </article>
         </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>Publish 3D Visual Relocalization Atlas</h2>
+          </div>
+          <p class="muted-copy">Publishes calibrated LiDAR / RGB-D 3D scene packs for automatic sub-decimeter visual relocalization on consumer clients.</p>
+          <div class="inline-upload">
+            <input type="text" id="atlasLayerName" placeholder="Facility / street block label" aria-label="Atlas region label">
+            <input type="file" id="atlasFileInput" accept=".atlas,.json" hidden>
+            <button type="button" id="uploadAtlasBtn" class="btn-accent">Upload .atlas</button>
+          </div>
+        </article>
 
         <article class="card">
           <div class="card-head">

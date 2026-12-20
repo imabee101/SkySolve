@@ -162,24 +162,40 @@ const modelSwap = run({ op: "set_model" }, modelBytes);
 assert.equal(modelSwap.ok, true);
 assert.equal(modelSwap.bytes, modelBytes.byteLength);
 
-// 6. Verify Consumer Bundle Purity & Server-Side OSM Vector Compiler
+// 6. Verify Consumer Bundle Purity, Classic IIFE Workers, Tile Server & Gazetteer
 const consumerHtml = await Bun.file("dist/index.html").text();
 for (const forbidden of [
   'type="file"',
   "Clear maps",
   "OpenStreetMap .osm",
+  "Upload .pmtiles",
   "Import a scene atlas",
   "Collect 3D survey",
   'data-tab="captures"',
   'data-tab="system"',
+  "import.meta",
 ]) {
   assert(
     !consumerHtml.includes(forbidden),
     `Consumer bundle must not contain '${forbidden}'`,
   );
 }
+
+const workerBundle = await Bun.file("dist/maplibre-worker.js").text();
+assert(workerBundle.length > 100_000, "maplibre-worker.js bundle too small");
+assert(
+  !workerBundle.includes("export{") && !workerBundle.includes("export default"),
+  "maplibre-worker.js must be compiled as a classic IIFE worker without ES module exports",
+);
+const rtlBundle = await Bun.file("dist/rtl-text.js").text();
+assert(rtlBundle.length > 50_000, "rtl-text.js bundle missing");
+
 const adminHtml = await Bun.file("dist/admin.html").text();
-assert(adminHtml.includes("Analytics Observatory") && adminHtml.includes("domeCanvas"));
+assert(
+  adminHtml.includes("Analytics Observatory") &&
+    adminHtml.includes("domeCanvas") &&
+    adminHtml.includes("uploadPmtilesBtn"),
+);
 
 const { compileOsmXmlToWays } = await import("../server/services/layers");
 const compiledOsm = compileOsmXmlToWays(`<?xml version="1.0"?><osm version="0.6">
@@ -189,6 +205,23 @@ const compiledOsm = compileOsmXmlToWays(`<?xml version="1.0"?><osm version="0.6"
 </osm>`);
 assert.equal(compiledOsm.ways.length, 1);
 assert.equal(compiledOsm.ways[0].name, "Broadway");
+
+const { searchGazetteer, reverseGeocode } = await import("../server/services/geocode");
+const coordHits = searchGazetteer("37.7749, -122.4194");
+assert(coordHits.length >= 1 && coordHits[0].kind === "coordinates");
+const cityHits = searchGazetteer("Buenos Aires");
+assert(cityHits.length >= 1 && cityHits[0].name.includes("Buenos Aires"));
+const rev = reverseGeocode(-34.6037, -58.3816);
+assert(rev.ok === true && rev.label.includes("Buenos Aires"));
+
+const { ingestRegionalPmtilesPack } = await import("../server/services/tiles");
+await assert.rejects(() =>
+  ingestRegionalPmtilesPack({
+    name: "bad",
+    pmtilesBytes: new Uint8Array(200),
+    uploadedBy: "test",
+  }),
+);
 
 run({ op: "reset" });
 assert.throws(() => run({ op: "time", mono: 250 }));

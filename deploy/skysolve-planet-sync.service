@@ -1,0 +1,27 @@
+[Unit]
+Description=SkySolve Resumable Protomaps Planet S3 Streamer (https://b2.imabee.com)
+After=network-online.target skysolve.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=imma
+Group=imma
+WorkingDirectory=/home/imma/projects/SkySolve
+Nice=15
+IOSchedulingClass=idle
+
+EnvironmentFile=-/etc/skysolve/s3.env
+Environment=NODE_EXTRA_CA_CERTS=/etc/skysolve/tls/root-ca.pem
+Environment=SKYSOLVE_DATA_DIR=/var/lib/skysolve
+Environment=PATH=/home/imma/.local/bin:/home/imma/.bun/bin:/usr/local/bin:/usr/bin
+
+ExecStart=/home/imma/.bun/bin/bun /home/imma/projects/SkySolve/scripts/provision-tiles.ts --sync-full-planet
+Restart=on-failure
+RestartSec=45
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

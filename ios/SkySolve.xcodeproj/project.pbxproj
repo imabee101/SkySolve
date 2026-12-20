@@ -19,9 +19,12 @@
 		BB0000000000000000000009 /* SkyPackEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000009 /* SkyPackEncoder.swift */; };
 		BB000000000000000000000A /* TelemetrySyncClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000A /* TelemetrySyncClient.swift */; };
 		BB000000000000000000000B /* OidcAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* OidcAuthManager.swift */; };
+		BB000000000000000000000D /* MapAssetSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000D /* MapAssetSchemeHandler.swift */; };
 		BB0000000000000000000010 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* index.html */; };
 		BB0000000000000000000011 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* Assets.xcassets */; };
 		BB0000000000000000000012 /* appsynergy-root-ca.cer in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* appsynergy-root-ca.cer */; };
+		BB0000000000000000000013 /* maplibre-worker.js in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000013 /* maplibre-worker.js */; };
+		BB0000000000000000000014 /* rtl-text.js in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000014 /* rtl-text.js */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -37,10 +40,13 @@
 		AA0000000000000000000009 /* SkyPackEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SkyPackEncoder.swift; sourceTree = "<group>"; };
 		AA000000000000000000000A /* TelemetrySyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetrySyncClient.swift; sourceTree = "<group>"; };
 		AA000000000000000000000B /* OidcAuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OidcAuthManager.swift; sourceTree = "<group>"; };
+		AA000000000000000000000D /* MapAssetSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapAssetSchemeHandler.swift; sourceTree = "<group>"; };
 		AA000000000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA0000000000000000000010 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = index.html; sourceTree = "<group>"; };
 		AA0000000000000000000011 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		AA0000000000000000000012 /* appsynergy-root-ca.cer */ = {isa = PBXFileReference; lastKnownFileType = file; path = "appsynergy-root-ca.cer"; sourceTree = "<group>"; };
+		AA0000000000000000000013 /* maplibre-worker.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "maplibre-worker.js"; sourceTree = "<group>"; };
+		AA0000000000000000000014 /* rtl-text.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "rtl-text.js"; sourceTree = "<group>"; };
 		AA00000000000000000000FF /* SkySolve.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SkySolve.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -104,6 +110,7 @@
 				AA0000000000000000000009 /* SkyPackEncoder.swift */,
 				AA000000000000000000000A /* TelemetrySyncClient.swift */,
 				AA000000000000000000000B /* OidcAuthManager.swift */,
+				AA000000000000000000000D /* MapAssetSchemeHandler.swift */,
 			);
 			path = Bridge;
 			sourceTree = "<group>";
@@ -114,6 +121,8 @@
 				AA0000000000000000000010 /* index.html */,
 				AA0000000000000000000011 /* Assets.xcassets */,
 				AA0000000000000000000012 /* appsynergy-root-ca.cer */,
+				AA0000000000000000000013 /* maplibre-worker.js */,
+				AA0000000000000000000014 /* rtl-text.js */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -187,6 +196,8 @@
 				BB0000000000000000000011 /* Assets.xcassets in Resources */,
 				BB0000000000000000000010 /* index.html in Resources */,
 				BB0000000000000000000012 /* appsynergy-root-ca.cer in Resources */,
+				BB0000000000000000000013 /* maplibre-worker.js in Resources */,
+				BB0000000000000000000014 /* rtl-text.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -209,6 +220,7 @@
 				BB0000000000000000000009 /* SkyPackEncoder.swift in Sources */,
 				BB000000000000000000000A /* TelemetrySyncClient.swift in Sources */,
 				BB000000000000000000000B /* OidcAuthManager.swift in Sources */,
+				BB000000000000000000000D /* MapAssetSchemeHandler.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

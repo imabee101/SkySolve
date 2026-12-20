@@ -63,6 +63,7 @@ struct SkySolveWebContainer: UIViewRepresentable {
 
     final class Coordinator {
         let bridge: OpticsWebBridge
+        let schemeHandler = MapAssetSchemeHandler()
         init(
             optics: OpticsCaptureEngine,
             motion: MotionSensorHub,
@@ -90,6 +91,10 @@ struct SkySolveWebContainer: UIViewRepresentable {
 
         let config = WKWebViewConfiguration()
         config.userContentController = contentController
+        config.setURLSchemeHandler(
+            context.coordinator.schemeHandler,
+            forURLScheme: "skysolve-map"
+        )
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
@@ -97,10 +102,12 @@ struct SkySolveWebContainer: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bounces = false
         webView.isOpaque = true
-        webView.backgroundColor = UIColor(red: 0.67, green: 0.83, blue: 0.87, alpha: 1.0)
+        webView.backgroundColor = UIColor(red: 0.61, green: 0.78, blue: 0.89, alpha: 1.0)
         controller.webView = webView
 
-        if let indexUrl = Bundle.main.url(forResource: "index", withExtension: "html") {
+        if let appUrl = URL(string: "skysolve-map://app/index.html") {
+            webView.load(URLRequest(url: appUrl))
+        } else if let indexUrl = Bundle.main.url(forResource: "index", withExtension: "html") {
             webView.loadFileURL(indexUrl, allowingReadAccessTo: indexUrl.deletingLastPathComponent())
         }
         return webView

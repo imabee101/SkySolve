@@ -1,3 +1,11 @@
+import * as maplibregl from "maplibre-gl";
+import type { GeoJSONSource } from "maplibre-gl";
+import {
+  buildSkySolveStyle,
+  landsToGeoJson,
+  resolveRuntimeOrigin,
+} from "./style";
+
 export type LatLon = [number, number];
 
 export interface StreetWay {
@@ -6,67 +14,337 @@ export interface StreetWay {
   type: string;
 }
 
-const canvas = document.querySelector<HTMLCanvasElement>("#map")!;
-const ctx = canvas.getContext("2d")!;
+export interface PlaceSuggestion {
+  name: string;
+  subtitle: string;
+  lat: number;
+  lon: number;
+  zoom: number;
+  kind: "coordinates" | "street" | "city" | "airport" | "landmark";
+}
+
+const mapContainer = document.getElementById("map") as HTMLElement;
 const lands: number[][][] = JSON.parse(
-  document.getElementById("land")!.textContent!,
+  document.getElementById("land")!.textContent || "[]",
 );
+const offlineEarthGeoJson = landsToGeoJson(lands);
+const runtimeOrigin = resolveRuntimeOrigin();
+
+if (runtimeOrigin) {
+  maplibregl.setWorkerUrl(`${runtimeOrigin}/maplibre-worker.js`);
+  maplibregl
+    .setRTLTextPlugin(`${runtimeOrigin}/rtl-text.js`, true)
+    .catch(() => {});
+}
 
 let center: LatLon = [20, 0];
-let z = 1.45;
+let z = 1.65;
 let fix: LatLon | null = null;
 let coarse = false;
 let sigmaM = 0;
 let headingDeg: number | null = null;
 let ways: StreetWay[] = [];
-let panListeners: Array<(center: LatLon) => void> = [];
+const panListeners: Array<(center: LatLon) => void> = [];
 
-const worldLabels: [string, number, number][] = [
-  ["NORTH AMERICA", 47, -104],
-  ["SOUTH AMERICA", -14, -58],
-  ["EUROPE", 51, 15],
-  ["AFRICA", 7, 20],
-  ["ASIA", 46, 88],
-  ["AUSTRALIA", -25, 134],
-  ["PACIFIC OCEAN", 5, -138],
-  ["ATLANTIC OCEAN", 22, -38],
-  ["INDIAN OCEAN", -20, 78],
-];
-
-const majorPlaces: Array<[string, number, number, number]> = [
-  ["new york", 40.7128, -74.006, 12],
-  ["san francisco", 37.7749, -122.4194, 12],
-  ["los angeles", 34.0522, -118.2437, 11],
-  ["chicago", 41.8781, -87.6298, 12],
-  ["seattle", 47.6062, -122.3321, 12],
-  ["london", 51.5072, -0.1276, 12],
-  ["paris", 48.8566, 2.3522, 12],
-  ["berlin", 52.52, 13.405, 12],
-  ["tokyo", 35.6762, 139.6503, 12],
-  ["sydney", -33.8688, 151.2093, 12],
-  ["toronto", 43.6532, -79.3832, 12],
-  ["sao paulo", -23.5505, -46.6333, 12],
-  ["buenos aires", -34.6037, -58.3816, 12],
-  ["singapore", 1.3521, 103.8198, 12],
+const majorPlaces: Array<[string, string, number, number, number]> = [
+  ["Buenos Aires", "Argentina", -34.6037, -58.3816, 12],
+  ["São Paulo", "Brazil", -23.5505, -46.6333, 11.5],
+  ["Santiago", "Chile", -33.4489, -70.6693, 12],
+  ["Montevideo", "Uruguay", -34.9011, -56.1645, 12.5],
+  ["New York", "New York, US", 40.7128, -74.006, 12],
+  ["San Francisco", "California, US", 37.7749, -122.4194, 12.5],
+  ["Los Angeles", "California, US", 34.0522, -118.2437, 11.5],
+  ["Chicago", "Illinois, US", 41.8781, -87.6298, 12],
+  ["Seattle", "Washington, US", 47.6062, -122.3321, 12.5],
+  ["Toronto", "Ontario, CA", 43.6532, -79.3832, 12],
+  ["London", "United Kingdom", 51.5072, -0.1276, 12],
+  ["Paris", "France", 48.8566, 2.3522, 12],
+  ["Berlin", "Germany", 52.52, 13.405, 12],
+  ["Zurich", "Switzerland", 47.3769, 8.5417, 13],
+  ["Tokyo", "Japan", 35.6762, 139.6503, 11.5],
+  ["Seoul", "South Korea", 37.5665, 126.978, 11.5],
+  ["Singapore", "Singapore", 1.3521, 103.8198, 12],
+  ["Sydney", "Australia", -33.8688, 151.2093, 12],
 ];
 
 const clamp = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, v));
-const merc = (lat: number) =>
-  (Math.asinh(Math.tan((clamp(lat, -85, 85) * Math.PI) / 180)) * 180) / Math.PI;
-const inv = (y: number) =>
-  (Math.atan(Math.sinh((y * Math.PI) / 180)) * 180) / Math.PI;
-const scale = () =>
-  Math.max(innerWidth / 360, innerHeight / 306) * 2 ** (z - 1);
-const cy = () => (innerWidth < 740 ? innerHeight * 0.43 : innerHeight * 0.5);
-const cx = () => (innerWidth >= 960 ? innerWidth * 0.55 : innerWidth * 0.5);
 
-function xy([lat, lon]: LatLon): LatLon {
-  return [
-    cx() + (lon - center[1]) * scale(),
-    cy() + (merc(center[0]) - merc(lat)) * scale(),
-  ];
+function normalizeAscii(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 }
+
+function geodesicDestination(
+  latDeg: number,
+  lonDeg: number,
+  bearingDeg: number,
+  distMeters: number,
+): [number, number] {
+  const R = 6371008.8;
+  const angDist = distMeters / R;
+  const lat1 = (latDeg * Math.PI) / 180;
+  const lon1 = (lonDeg * Math.PI) / 180;
+  const brng = (bearingDeg * Math.PI) / 180;
+
+  const sinLat1 = Math.sin(lat1);
+  const cosLat1 = Math.cos(lat1);
+  const sinD = Math.sin(angDist);
+  const cosD = Math.cos(angDist);
+
+  const sinLat2 = sinLat1 * cosD + cosLat1 * sinD * Math.cos(brng);
+  const lat2 = Math.asin(clamp(sinLat2, -1, 1));
+  const y = Math.sin(brng) * sinD * cosLat1;
+  const x = cosD - sinLat1 * Math.sin(lat2);
+  let lon2 = ((lon1 + Math.atan2(y, x)) * 180) / Math.PI;
+  if (lon2 > 180) lon2 -= 360;
+  if (lon2 < -180) lon2 += 360;
+  return [lon2, (lat2 * 180) / Math.PI];
+}
+
+function buildWaysGeoJson(streetWays: StreetWay[]): GeoJSON.FeatureCollection {
+  const features: GeoJSON.Feature[] = [];
+  for (const w of streetWays) {
+    if (w.nodes.length < 2) continue;
+    const coords = w.nodes.map(([lat, lon]) => [lon, lat]);
+    const isPoly = ["building", "park", "water"].includes(w.type) && coords.length >= 3;
+    if (isPoly) {
+      const first = coords[0];
+      const last = coords[coords.length - 1];
+      const ring =
+        first[0] === last[0] && first[1] === last[1]
+          ? coords
+          : [...coords, first];
+      features.push({
+        type: "Feature",
+        properties: { name: w.name || undefined, featureType: w.type },
+        geometry: { type: "Polygon", coordinates: [ring] },
+      });
+    } else {
+      features.push({
+        type: "Feature",
+        properties: { name: w.name || undefined, featureType: w.type },
+        geometry: { type: "LineString", coordinates: coords },
+      });
+    }
+  }
+  return { type: "FeatureCollection", features };
+}
+
+function buildFixGeoJson(): GeoJSON.FeatureCollection {
+  if (!fix) {
+    return { type: "FeatureCollection", features: [] };
+  }
+  const [lat, lon] = fix;
+  const radiusM = clamp(
+    sigmaM > 0 ? sigmaM : coarse ? 2500 : 28,
+    12,
+    450_000,
+  );
+
+  const ring: number[][] = [];
+  const steps = 64;
+  for (let i = 0; i <= steps; i++) {
+    const brg = (i * 360) / steps;
+    ring.push(geodesicDestination(lat, lon, brg, radiusM));
+  }
+
+  const features: GeoJSON.Feature[] = [
+    {
+      type: "Feature",
+      properties: { role: "halo", coarse },
+      geometry: { type: "Polygon", coordinates: [ring] },
+    },
+  ];
+
+  if (headingDeg !== null && Number.isFinite(headingDeg)) {
+    const coneDist = clamp(radiusM * 1.15, 35, 180_000);
+    const coneRing: number[][] = [[lon, lat]];
+    for (let a = -24; a <= 24; a += 4) {
+      coneRing.push(geodesicDestination(lat, lon, headingDeg + a, coneDist));
+    }
+    coneRing.push([lon, lat]);
+    features.push({
+      type: "Feature",
+      properties: { role: "cone", coarse },
+      geometry: { type: "Polygon", coordinates: [coneRing] },
+    });
+  }
+
+  features.push({
+    type: "Feature",
+    properties: { role: "dot", coarse },
+    geometry: { type: "Point", coordinates: [lon, lat] },
+  });
+
+  return { type: "FeatureCollection", features };
+}
+
+function canCreateWebGL2(): boolean {
+  try {
+    const testCanvas = document.createElement("canvas");
+    const gl = testCanvas.getContext("webgl2");
+    return Boolean(gl);
+  } catch {
+    return false;
+  }
+}
+
+const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+let isDarkTheme = darkMedia.matches;
+document.documentElement.dataset.theme = isDarkTheme ? "dark" : "light";
+
+let glMap: maplibregl.Map | null = null;
+let fallbackRedraw: (() => void) | null = null;
+
+function syncNorthCompassNeedle(): void {
+  const northBtn = document.getElementById("north");
+  const svg = northBtn?.querySelector("svg") as SVGElement | null;
+  if (!svg || !glMap) return;
+  const bearing = glMap.getBearing();
+  svg.style.transform = `rotate(${(-bearing).toFixed(1)}deg)`;
+}
+
+function pushOverlaySources(): void {
+  if (!glMap) {
+    fallbackRedraw?.();
+    return;
+  }
+  const osmSrc = glMap.getSource("skysolve-osm") as GeoJSONSource | undefined;
+  if (osmSrc) {
+    osmSrc.setData(buildWaysGeoJson(ways));
+  }
+  const fixSrc = glMap.getSource("skysolve-fix") as GeoJSONSource | undefined;
+  if (fixSrc) {
+    fixSrc.setData(buildFixGeoJson());
+  }
+}
+
+function initFallback2dCanvas(): void {
+  const canvas = document.createElement("canvas");
+  canvas.style.width = "100%";
+  canvas.style.height = "100%";
+  canvas.style.display = "block";
+  mapContainer.replaceChildren(canvas);
+  const ctx = canvas.getContext("2d")!;
+
+  const merc = (lat: number) =>
+    (Math.asinh(Math.tan((clamp(lat, -85, 85) * Math.PI) / 180)) * 180) /
+    Math.PI;
+  const scale = () =>
+    Math.max(innerWidth / 360, innerHeight / 306) * 2 ** (z - 1);
+  const xy = ([lat, lon]: LatLon): LatLon => [
+    innerWidth * 0.5 + (lon - center[1]) * scale(),
+    innerHeight * 0.5 + (merc(center[0]) - merc(lat)) * scale(),
+  ];
+
+  fallbackRedraw = () => {
+    const d = Math.min(2, devicePixelRatio || 1);
+    canvas.width = innerWidth * d;
+    canvas.height = innerHeight * d;
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    ctx.fillStyle = isDarkTheme ? "#0d1826" : "#9cc8e4";
+    ctx.fillRect(0, 0, innerWidth, innerHeight);
+    ctx.fillStyle = isDarkTheme ? "#17202b" : "#f3f1ec";
+    ctx.strokeStyle = isDarkTheme ? "#2a3b50" : "#8fb3c9";
+    ctx.lineWidth = 0.85;
+    for (const ring of lands) {
+      ctx.beginPath();
+      ring.forEach(([lon, lat], i) => {
+        const [px, py] = xy([lat, lon]);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (fix) {
+      const [fx, fy] = xy(fix);
+      ctx.fillStyle = coarse ? "#f29900" : "#1a73e8";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  };
+  window.addEventListener("resize", () => fallbackRedraw?.());
+  fallbackRedraw();
+}
+
+if (canCreateWebGL2()) {
+  try {
+    glMap = new maplibregl.Map({
+      container: mapContainer,
+      center: [center[1], center[0]],
+      zoom: z,
+      maxPitch: 72,
+      renderWorldCopies: true,
+      attributionControl: false,
+      localIdeographFontFamily:
+        "'Noto Sans CJK SC', 'PingFang SC', 'Hiragino Sans', 'Apple SD Gothic Neo', 'Microsoft YaHei', sans-serif",
+      style: buildSkySolveStyle({
+        origin: runtimeOrigin,
+        isDark: isDarkTheme,
+        offlineEarthGeoJson,
+        osmOverlayGeoJson: buildWaysGeoJson(ways),
+        fixGeoJson: buildFixGeoJson(),
+      }),
+    });
+
+    glMap.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      "bottom-right",
+    );
+    glMap.addControl(
+      new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }),
+      "bottom-right",
+    );
+
+    glMap.on("style.load", () => {
+      pushOverlaySources();
+    });
+
+    glMap.on("move", () => {
+      if (!glMap) return;
+      const c = glMap.getCenter();
+      center = [clamp(c.lat, -85, 85), ((c.lng + 540) % 360) - 180];
+      z = glMap.getZoom();
+      syncNorthCompassNeedle();
+    });
+
+    glMap.on("moveend", () => {
+      for (const cb of panListeners) cb(center);
+    });
+  } catch {
+    glMap = null;
+    initFallback2dCanvas();
+  }
+} else {
+  initFallback2dCanvas();
+}
+
+darkMedia.addEventListener("change", (ev) => {
+  isDarkTheme = ev.matches;
+  document.documentElement.dataset.theme = isDarkTheme ? "dark" : "light";
+  if (glMap) {
+    glMap.setStyle(
+      buildSkySolveStyle({
+        origin: runtimeOrigin,
+        isDark: isDarkTheme,
+        offlineEarthGeoJson,
+        osmOverlayGeoJson: buildWaysGeoJson(ways),
+        fixGeoJson: buildFixGeoJson(),
+      }),
+    );
+  } else {
+    fallbackRedraw?.();
+  }
+});
 
 export function getMapCenter(): LatLon {
   return center;
@@ -78,251 +356,161 @@ export function onMapMoved(cb: (center: LatLon) => void): void {
 
 export function setStreetWays(nextWays: StreetWay[]): void {
   ways = nextWays;
-  redraw();
+  pushOverlaySources();
 }
 
 export function flyTo(lat: number, lon: number, targetZoom?: number): void {
-  center = [clamp(lat, -82, 82), clamp(lon, -180, 180)];
+  center = [clamp(lat, -84, 84), clamp(lon, -180, 180)];
   if (typeof targetZoom === "number") {
-    z = clamp(targetZoom, 1, 21);
+    z = clamp(targetZoom, 1, 20.5);
   }
-  redraw();
+  if (glMap) {
+    const desiredPitch = z >= 15.6 ? Math.max(glMap.getPitch(), 36) : glMap.getPitch();
+    glMap.flyTo({
+      center: [center[1], center[0]],
+      zoom: z,
+      pitch: desiredPitch,
+      duration: 1100,
+      essential: true,
+    });
+  } else {
+    fallbackRedraw?.();
+  }
 }
 
-export function searchAndJump(rawQuery: string): boolean {
+function localPlaceSearch(rawQuery: string, limit = 6): PlaceSuggestion[] {
   const q = rawQuery.trim();
-  if (!q) return false;
+  if (!q) return [];
+  const results: PlaceSuggestion[] = [];
 
-  // 1. Coordinate pair: "37.7749, -122.4194"
   const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (m) {
     const lat = Number(m[1]);
     const lon = Number(m[2]);
     if (Math.abs(lat) <= 85 && Math.abs(lon) <= 180) {
-      flyTo(lat, lon, 14);
-      return true;
+      results.push({
+        name: `${lat.toFixed(5)}°, ${lon.toFixed(5)}°`,
+        subtitle: "Coordinates",
+        lat,
+        lon,
+        zoom: 15,
+        kind: "coordinates",
+      });
     }
   }
 
-  const lower = q.toLowerCase();
-
-  // 2. Match synced regional street / landmark names
+  const normQ = normalizeAscii(q);
   for (const w of ways) {
-    if (w.name && w.name.toLowerCase().includes(lower) && w.nodes.length > 0) {
+    if (w.name && normalizeAscii(w.name).includes(normQ) && w.nodes.length > 0) {
       const mid = w.nodes[Math.floor(w.nodes.length / 2)];
-      flyTo(mid[0], mid[1], 16);
-      return true;
+      results.push({
+        name: w.name,
+        subtitle: "Street",
+        lat: mid[0],
+        lon: mid[1],
+        zoom: 16.5,
+        kind: "street",
+      });
+      if (results.length >= limit) return results;
     }
   }
 
-  // 3. Match built-in major cities
-  for (const [name, lat, lon, zoom] of majorPlaces) {
-    if (name.includes(lower) || lower.includes(name)) {
-      flyTo(lat, lon, zoom);
-      return true;
+  for (const [name, sub, lat, lon, zoom] of majorPlaces) {
+    const nName = normalizeAscii(name);
+    if (nName.includes(normQ) || normQ.includes(nName)) {
+      results.push({
+        name,
+        subtitle: sub,
+        lat,
+        lon,
+        zoom,
+        kind: "city",
+      });
+      if (results.length >= limit) return results;
     }
   }
+  return results;
+}
 
+export async function queryPlaceSuggestions(
+  rawQuery: string,
+  signal?: AbortSignal,
+): Promise<PlaceSuggestion[]> {
+  const q = rawQuery.trim();
+  if (!q) return [];
+  const localHits = localPlaceSearch(q, 6);
+  if (!runtimeOrigin) return localHits;
+
+  try {
+    const [lat, lon] = center;
+    const url = `${runtimeOrigin}/api/public/geocode?q=${encodeURIComponent(
+      q,
+    )}&lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}&limit=7`;
+    const res = await fetch(url, { credentials: "same-origin", signal });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.results) && data.results.length > 0) {
+        return data.results as PlaceSuggestion[];
+      }
+    }
+  } catch {}
+  return localHits;
+}
+
+export function searchAndJump(rawQuery: string): boolean {
+  const local = localPlaceSearch(rawQuery, 1);
+  if (local.length > 0) {
+    flyTo(local[0].lat, local[0].lon, local[0].zoom);
+    return true;
+  }
+  if (runtimeOrigin && rawQuery.trim()) {
+    queryPlaceSuggestions(rawQuery).then((hits) => {
+      if (hits.length > 0) {
+        flyTo(hits[0].lat, hits[0].lon, hits[0].zoom);
+        for (const cb of panListeners) cb([hits[0].lat, hits[0].lon]);
+      }
+    });
+    return true;
+  }
   return false;
 }
 
-export function redraw(): void {
-  const d = Math.min(2, devicePixelRatio || 1);
-  canvas.width = innerWidth * d;
-  canvas.height = innerHeight * d;
-  ctx.setTransform(d, 0, 0, d, 0, 0);
+let lastReverseCoord: LatLon | null = null;
+let lastReverseLabel = "";
 
-  ctx.fillStyle = "#aad3df";
-  ctx.fillRect(0, 0, innerWidth, innerHeight);
-
-  const gridStep = z < 3 ? 30 : z < 5 ? 15 : z < 8 ? 5 : 1;
-  if (z <= 10) {
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
-    ctx.lineWidth = 0.8;
-    for (let lon = -180; lon <= 180; lon += gridStep) {
-      const [gx] = xy([0, lon]);
-      if (gx < -10 || gx > innerWidth + 10) continue;
-      ctx.beginPath();
-      ctx.moveTo(gx, 0);
-      ctx.lineTo(gx, innerHeight);
-      ctx.stroke();
-    }
-    for (let lat = -75; lat <= 75; lat += gridStep) {
-      const [, gy] = xy([lat, 0]);
-      if (gy < -10 || gy > innerHeight + 10) continue;
-      ctx.beginPath();
-      ctx.moveTo(0, gy);
-      ctx.lineTo(innerWidth, gy);
-      ctx.stroke();
-    }
+export async function fetchReversePlaceContext(
+  lat: number,
+  lon: number,
+): Promise<string> {
+  if (
+    lastReverseCoord &&
+    Math.hypot(lat - lastReverseCoord[0], lon - lastReverseCoord[1]) < 0.0015
+  ) {
+    return lastReverseLabel;
   }
-
-  // Landmasses
-  ctx.fillStyle = "#f2efe9";
-  ctx.strokeStyle = "#9ab8c4";
-  ctx.lineWidth = 0.85;
-  for (const land of lands) {
-    ctx.beginPath();
-    land.forEach(([lon, lat], i) => {
-      const [x, y] = xy([lat, lon]);
-      if (!i) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  ctx.textAlign = "center";
-  if (z <= 4.2) {
-    for (const [name, lat, lon] of worldLabels) {
-      const [x, y] = xy([lat, lon]);
-      const sea = name.includes("OCEAN");
-      ctx.fillStyle = sea ? "#487c94" : "#6c756b";
-      ctx.font =
-        (sea ? "italic 500 " : "600 ") +
-        (innerWidth < 620 ? 9.5 : 11.5) +
-        "px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-      ctx.fillText(name, x, y);
-    }
-  }
-
-  // Silently Synced Street, Park, Water & Building Vector Geometry
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  if (z >= 9 && ways.length > 0) {
-    const marks: number[][] = [];
-    for (const pass of [0, 1, 2]) {
-      for (const w of ways) {
-        const pixels = w.nodes.map(xy);
-        if (
-          !pixels.length ||
-          pixels.every((p) => p[0] < -200) ||
-          pixels.every((p) => p[0] > innerWidth + 200) ||
-          pixels.every((p) => p[1] < -200) ||
-          pixels.every((p) => p[1] > innerHeight + 200)
-        ) {
-          continue;
-        }
-        const road = !["building", "park", "water"].includes(w.type);
-        const thick = clamp(2 ** (z - 14), 2, 16);
-        if ((!pass && !road) || (pass && road)) {
-          const [x, y] = pixels[Math.floor(pixels.length / 2)];
-          ctx.beginPath();
-          pixels.forEach(([a, b], i) => (i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)));
-          if (!road) {
-            ctx.fillStyle =
-              w.type === "park"
-                ? "#c8e6c9"
-                : w.type === "water"
-                  ? "#aad3df"
-                  : "#e0dcd3";
-            ctx.fill();
-          } else {
-            ctx.strokeStyle =
-              pass === 1
-                ? "#d1ccc2"
-                : ["primary", "secondary", "trunk", "motorway"].includes(w.type)
-                  ? "#fde293"
-                  : "#ffffff";
-            ctx.lineWidth = thick + (pass === 1 ? 2 : 0);
-            ctx.stroke();
-          }
-          if (
-            pass === 2 &&
-            w.name &&
-            z > 12 &&
-            !marks.some(([a, b]) => Math.abs(a - x) < 120 && Math.abs(b - y) < 29)
-          ) {
-            ctx.font = "500 11.5px -apple-system, BlinkMacSystemFont, sans-serif";
-            ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 3;
-            ctx.strokeText(w.name, x, y);
-            ctx.fillStyle = "#3c4043";
-            ctx.fillText(w.name, x, y);
-            marks.push([x, y]);
-          }
+  lastReverseCoord = [lat, lon];
+  if (runtimeOrigin) {
+    try {
+      const res = await fetch(
+        `${runtimeOrigin}/api/public/geocode/reverse?lat=${lat.toFixed(
+          5,
+        )}&lon=${lon.toFixed(5)}`,
+        { credentials: "same-origin" },
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.label === "string") {
+          lastReverseLabel = data.label;
+          return lastReverseLabel;
         }
       }
-    }
+    } catch {}
   }
+  return lastReverseLabel;
+}
 
-  // Live Blue-Dot Fix, Heading Cone & 1-Sigma Accuracy Halo
-  if (fix) {
-    const [x, y] = xy(fix);
-    const metersPerPx =
-      (111319.49 * Math.cos((clamp(fix[0], -82, 82) * Math.PI) / 180)) /
-      scale();
-    const radiusPx =
-      sigmaM > 0
-        ? clamp(sigmaM / Math.max(0.01, metersPerPx), 18, 220)
-        : coarse
-          ? 42
-          : 26;
-
-    ctx.fillStyle = coarse
-      ? "rgba(242, 153, 0, 0.16)"
-      : "rgba(26, 115, 232, 0.15)";
-    ctx.strokeStyle = coarse
-      ? "rgba(242, 153, 0, 0.45)"
-      : "rgba(26, 115, 232, 0.35)";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(x, y, radiusPx, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.stroke();
-
-    if (headingDeg !== null && Number.isFinite(headingDeg)) {
-      const rad = ((headingDeg - 90) * Math.PI) / 180;
-      ctx.fillStyle = "rgba(26, 115, 232, 0.28)";
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(
-        x,
-        y,
-        Math.max(28, Math.min(54, radiusPx)),
-        rad - 0.35,
-        rad + 0.35,
-      );
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(x, y, coarse ? 10 : 8.5, 0, 2 * Math.PI);
-    ctx.fillStyle = coarse ? "#f29900" : "#1a73e8";
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Metric Scale Bar
-  const mPerPx =
-    (111319.49 * Math.cos((center[0] * Math.PI) / 180)) / scale();
-  const targetMeters = Math.pow(
-    10,
-    Math.floor(Math.log10(Math.max(1, 90 * mPerPx))),
-  );
-  const barW = clamp(targetMeters / Math.max(1e-4, mPerPx), 28, 140);
-  const bx = innerWidth - 72 - barW;
-  const by = innerHeight - 20;
-  ctx.strokeStyle = "#3c4043";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(bx, by - 4);
-  ctx.lineTo(bx, by);
-  ctx.lineTo(bx + barW, by);
-  ctx.lineTo(bx + barW, by - 4);
-  ctx.stroke();
-  ctx.textAlign = "right";
-  ctx.fillStyle = "#3c4043";
-  ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
-  const label =
-    targetMeters >= 1000
-      ? `${targetMeters / 1000} km`
-      : `${Math.round(targetMeters)} m`;
-  ctx.fillText(label, bx + barW, by - 6);
+export function redraw(): void {
+  pushOverlaySources();
 }
 
 export function setFix(
@@ -336,79 +524,57 @@ export function setFix(
   coarse = rough;
   sigmaM = stdMeters;
   headingDeg = heading;
+  pushOverlaySources();
+
   if (p && recenter) {
-    center = p;
-    if (stdMeters > 25000) z = 6;
-    else if (stdMeters > 2500) z = 10;
-    else if (stdMeters > 250) z = 13;
-    else z = rough ? 8 : 17;
+    let nextZoom = 16.8;
+    if (stdMeters > 25000) nextZoom = 6;
+    else if (stdMeters > 2500) nextZoom = 10.5;
+    else if (stdMeters > 250) nextZoom = 13.5;
+    else if (rough) nextZoom = 8.5;
+    flyTo(p[0], p[1], nextZoom);
   }
-  redraw();
 }
 
-function zoom(by: number): void {
-  z = clamp(z + by, 1, 21);
-  redraw();
+function zoomBy(delta: number): void {
+  if (glMap) {
+    const next = clamp(glMap.getZoom() + delta, 1, 20.5);
+    glMap.easeTo({ zoom: next, duration: 240 });
+  } else {
+    z = clamp(z + delta, 1, 20.5);
+    fallbackRedraw?.();
+  }
 }
 
 const onClick = (id: string, fn: () => void) =>
   document.getElementById(id)?.addEventListener("click", fn);
 
-onClick("plus", () => zoom(1));
-onClick("minus", () => zoom(-1));
+onClick("plus", () => zoomBy(1));
+onClick("minus", () => zoomBy(-1));
 onClick("north", () => {
-  center = [20, 0];
-  z = 1.45;
-  redraw();
+  if (glMap) {
+    const rotatedOrTilted =
+      Math.abs(glMap.getBearing()) > 1.5 || glMap.getPitch() > 2;
+    if (rotatedOrTilted) {
+      glMap.easeTo({ bearing: 0, pitch: 0, duration: 420 });
+    } else {
+      center = [20, 0];
+      z = 1.65;
+      glMap.flyTo({
+        center: [0, 20],
+        zoom: 1.65,
+        bearing: 0,
+        pitch: 0,
+        duration: 950,
+      });
+    }
+  } else {
+    center = [20, 0];
+    z = 1.65;
+    fallbackRedraw?.();
+  }
 });
 onClick("follow", () => {
   if (fix) setFix(fix, coarse, sigmaM, headingDeg, true);
   else document.getElementById("openVisorBtn")?.click();
 });
-
-canvas.addEventListener(
-  "wheel",
-  (e) => {
-    e.preventDefault();
-    zoom(-Math.sign(e.deltaY) * 0.25);
-  },
-  { passive: false },
-);
-
-const pt = new Map<number, LatLon>();
-const gap = () => {
-  const [a, b] = [...pt.values()];
-  return Math.hypot(a[0] - b[0], a[1] - b[1]);
-};
-
-canvas.addEventListener("pointerdown", (e) => {
-  pt.set(e.pointerId, [e.clientX, e.clientY]);
-  canvas.setPointerCapture(e.pointerId);
-});
-
-canvas.addEventListener("pointermove", (e) => {
-  const p = pt.get(e.pointerId);
-  if (!p) return;
-  const g = pt.size === 2 ? gap() : 0;
-  pt.set(e.pointerId, [e.clientX, e.clientY]);
-  if (g > 0) {
-    zoom(Math.log2(Math.max(1, gap()) / g));
-    return;
-  }
-  center = [
-    clamp(inv(merc(center[0]) + (e.clientY - p[1]) / scale()), -82, 82),
-    clamp(center[1] - (e.clientX - p[0]) / scale(), -180, 180),
-  ];
-  redraw();
-});
-
-const releasePtr = (e: PointerEvent) => {
-  if (pt.delete(e.pointerId) && pt.size === 0) {
-    for (const cb of panListeners) cb(center);
-  }
-};
-
-canvas.addEventListener("pointerup", releasePtr);
-canvas.addEventListener("pointercancel", releasePtr);
-window.addEventListener("resize", redraw);
-redraw();

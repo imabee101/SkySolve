@@ -1,1 +1,20 @@
-{"name":"skysolve","version":"0.2.0","private":true,"type":"module","scripts":{"build":"cargo build --lib --release --target wasm32-unknown-unknown --locked && bun bundle.ts","start":"bun serve.ts","check":"tsc -p tsconfig.json && cargo test --release --locked --lib && bun scripts/verify.ts"},"devDependencies":{"typescript":"5.8.3"}}
+{
+  "name": "skysolve",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cargo build --lib --release --target wasm32-unknown-unknown --locked && bun bundle.ts",
+    "start": "bun serve.ts",
+    "check": "tsc -p tsconfig.json && cargo test --release --locked --lib && bun scripts/verify.ts"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  },
+  "dependencies": {
+    "@mapbox/mapbox-gl-rtl-text": "^0.3.0",
+    "@protomaps/basemaps": "^5.7.2",
+    "maplibre-gl": "^6.23.0",
+    "pmtiles": "^4.5.0"
+  }
+}

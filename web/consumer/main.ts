@@ -7,7 +7,15 @@ import {
 } from "../shared/auth";
 import { engine } from "../shared/engine";
 import { decodeBase64Bytes } from "../shared/http";
-import { onMapMoved, searchAndJump, setFix } from "./map";
+import {
+  fetchReversePlaceContext,
+  flyTo,
+  onMapMoved,
+  type PlaceSuggestion,
+  queryPlaceSuggestions,
+  searchAndJump,
+  setFix,
+} from "./map";
 import {
   enqueueOrSyncTelemetry,
   flushQueuedTelemetry,
@@ -60,6 +68,7 @@ let voTimer = 0;
 let autoSkyTimer = 0;
 let skySolveInflight = false;
 let hasCenteredGlobal = false;
+let resolvedPlaceLabel = "";
 
 let gravity: [number, number, number] | null = null;
 let gravAt = 0;
@@ -113,10 +122,19 @@ function renderPnt(pnt: any, forceRecenter = false): void {
       `${Number(pnt.speed_mps || 0).toFixed(1)} m/s · ${Math.round(pnt.heading_deg || 0)}°`,
     );
     say("telAlt", `Alt ${Math.round(pnt.alt_m || 0)} m`);
+    const lockKind = rough ? "Sky position locked" : "Position locked";
     setStatus(
       `${pnt.lat.toFixed(5)}°, ${pnt.lon.toFixed(5)}°`,
-      rough ? "Sky position locked" : "Position locked",
+      resolvedPlaceLabel ? `${resolvedPlaceLabel} · ${lockKind}` : lockKind,
     );
+    fetchReversePlaceContext(pnt.lat, pnt.lon)
+      .then((place) => {
+        if (place && place !== resolvedPlaceLabel) {
+          resolvedPlaceLabel = place;
+          say("msg", `${place} · ${lockKind}`);
+        }
+      })
+      .catch(() => {});
   } else if (pnt.has_local_fix) {
     el("telemetry").hidden = false;
     const [ex, ny] = pnt.local_enu_m || [0, 0, 0];
@@ -647,8 +665,131 @@ async function init(): Promise<void> {
 
   const searchForm = el<HTMLFormElement>("searchForm");
   const searchInput = el<HTMLInputElement>("searchInput");
+  const searchList = el<HTMLUListElement>("searchSuggestions");
+  let activeSuggestions: PlaceSuggestion[] = [];
+  let activeSugIndex = -1;
+  let searchDebounce = 0;
+  let searchAbort: AbortController | null = null;
+
+  const hideSuggestions = () => {
+    searchList.hidden = true;
+    searchList.replaceChildren();
+    activeSuggestions = [];
+    activeSugIndex = -1;
+  };
+
+  const selectSuggestion = (s: PlaceSuggestion) => {
+    searchInput.value = s.name;
+    hideSuggestions();
+    searchInput.blur();
+    flyTo(s.lat, s.lon, s.zoom);
+    syncCoverageForCenter(run, false);
+  };
+
+  const renderSuggestions = (items: PlaceSuggestion[]) => {
+    activeSuggestions = items;
+    activeSugIndex = -1;
+    searchList.replaceChildren();
+    if (items.length === 0) {
+      searchList.hidden = true;
+      return;
+    }
+    items.forEach((item, idx) => {
+      const li = document.createElement("li");
+      li.setAttribute("role", "option");
+      li.dataset.idx = String(idx);
+
+      const mainDiv = document.createElement("div");
+      mainDiv.className = "sug-main";
+      const title = document.createElement("strong");
+      title.textContent = item.name;
+      const sub = document.createElement("small");
+      sub.textContent = item.subtitle;
+      mainDiv.append(title, sub);
+
+      const tag = document.createElement("span");
+      tag.className = "sug-tag";
+      tag.textContent =
+        item.kind === "coordinates"
+          ? "GPS"
+          : item.kind === "airport"
+            ? "AIR"
+            : item.kind;
+
+      li.append(mainDiv, tag);
+      li.addEventListener("pointerdown", (ev) => {
+        ev.preventDefault();
+        selectSuggestion(item);
+      });
+      searchList.appendChild(li);
+    });
+    searchList.hidden = false;
+  };
+
+  searchInput.addEventListener("input", () => {
+    clearTimeout(searchDebounce);
+    searchAbort?.abort();
+    const q = searchInput.value.trim();
+    if (!q) {
+      hideSuggestions();
+      return;
+    }
+    searchDebounce = window.setTimeout(async () => {
+      const ctrl = new AbortController();
+      searchAbort = ctrl;
+      const items = await queryPlaceSuggestions(q, ctrl.signal);
+      if (!ctrl.signal.aborted && document.activeElement === searchInput) {
+        renderSuggestions(items);
+      }
+    }, 110);
+  });
+
+  searchInput.addEventListener("keydown", (ev) => {
+    if (searchList.hidden || activeSuggestions.length === 0) return;
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      activeSugIndex = (activeSugIndex + 1) % activeSuggestions.length;
+    } else if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      activeSugIndex =
+        (activeSugIndex - 1 + activeSuggestions.length) % activeSuggestions.length;
+    } else if (ev.key === "Escape") {
+      hideSuggestions();
+      return;
+    } else {
+      return;
+    }
+    for (const child of searchList.querySelectorAll("li")) {
+      child.classList.toggle(
+        "active",
+        Number(child.dataset.idx) === activeSugIndex,
+      );
+    }
+  });
+
+  document.addEventListener("pointerdown", (ev) => {
+    if (
+      !searchList.hidden &&
+      !searchForm.contains(ev.target as Node) &&
+      !searchList.contains(ev.target as Node)
+    ) {
+      hideSuggestions();
+    }
+  });
+
   searchForm.addEventListener("submit", (ev) => {
     ev.preventDefault();
+    clearTimeout(searchDebounce);
+    searchAbort?.abort();
+    if (activeSugIndex >= 0 && activeSuggestions[activeSugIndex]) {
+      selectSuggestion(activeSuggestions[activeSugIndex]);
+      return;
+    }
+    if (activeSuggestions.length > 0) {
+      selectSuggestion(activeSuggestions[0]);
+      return;
+    }
+    hideSuggestions();
     if (searchAndJump(searchInput.value)) {
       searchInput.blur();
       syncCoverageForCenter(run, false);

@@ -21,6 +21,11 @@ import {
 import { inspectModelWithRust, queryGpuHardware } from "./services/engine";
 import { openSseStream } from "./services/events";
 import {
+  getGazetteerStats,
+  reverseGeocode,
+  searchGazetteer,
+} from "./services/geocode";
+import {
   deleteCoverageLayer,
   getPublicCoveragePayload,
   ingestAtlasLayer,
@@ -28,6 +33,15 @@ import {
   listCoverageLayers,
 } from "./services/layers";
 import { buildAppleCaMobileconfig } from "./services/pki";
+import {
+  deleteRegionalPmtilesPack,
+  getTileEngineStatus,
+  ingestRegionalPmtilesPack,
+  serveGlyphRangeHttp,
+  serveSpriteAssetHttp,
+  serveTerrainTileHttp,
+  serveVectorTileHttp,
+} from "./services/tiles";
 import {
   activateModelBySha,
   currentModelMetadata,
@@ -42,6 +56,8 @@ import {
 const CONSUMER_STATIC_ASSETS = new Set([
   "index.html",
   "sw.js",
+  "maplibre-worker.js",
+  "rtl-text.js",
   "icon.svg",
   "manifest.webmanifest",
 ]);
@@ -288,12 +304,14 @@ export function createHttpHandler(auth: AuthService) {
       const webAuthResp = await auth.handleWebAuthApi(req, cors, clientIp);
       if (webAuthResp) return webAuthResp;
 
+      const isGetOrHead = req.method === "GET" || req.method === "HEAD";
+
       // 3b. Public Read-Only Silent Background Sync Endpoints (Consumer Web & iOS)
-      if (path === "/api/public/model" && req.method === "GET") {
+      if (path === "/api/public/model" && isGetOrHead) {
         return serveModelBinaryResponse(req, isHttps, cors, true);
       }
 
-      if (path === "/api/public/coverage" && req.method === "GET") {
+      if (path === "/api/public/coverage" && isGetOrHead) {
         const latParam = url.searchParams.get("lat");
         const lonParam = url.searchParams.get("lon");
         const lat = latParam !== null ? Number(latParam) : null;
@@ -306,6 +324,83 @@ export function createHttpHandler(auth: AuthService) {
           ETag: etag,
           "Cache-Control": "public, no-cache",
         });
+      }
+
+      if (path.startsWith("/api/public/tiles/") && isGetOrHead) {
+        const sub = path.slice("/api/public/tiles/".length);
+        const vecMatch = sub.match(/^vector\/(\d+)\/(\d+)\/(\d+)\.mvt$/);
+        if (vecMatch) {
+          return serveVectorTileHttp(
+            req,
+            Number(vecMatch[1]),
+            Number(vecMatch[2]),
+            Number(vecMatch[3]),
+            isHttps,
+            cors,
+          );
+        }
+        const demMatch = sub.match(/^terrain\/(\d+)\/(\d+)\/(\d+)\.(?:webp|png)$/);
+        if (demMatch) {
+          return serveTerrainTileHttp(
+            req,
+            Number(demMatch[1]),
+            Number(demMatch[2]),
+            Number(demMatch[3]),
+            isHttps,
+            cors,
+          );
+        }
+        const fontMatch = sub.match(/^fonts\/([^/]+)\/([^/]+)\.pbf$/);
+        if (fontMatch) {
+          return serveGlyphRangeHttp(
+            req,
+            fontMatch[1],
+            fontMatch[2],
+            isHttps,
+            cors,
+          );
+        }
+        if (sub.startsWith("sprites/")) {
+          return serveSpriteAssetHttp(
+            req,
+            sub.slice("sprites/".length),
+            isHttps,
+            cors,
+          );
+        }
+        return jsonResponse({ ok: false, error: "invalid_tile_route" }, 404, isHttps, cors);
+      }
+
+      if (path === "/api/public/geocode" && isGetOrHead) {
+        const q = url.searchParams.get("q") || "";
+        const latParam = url.searchParams.get("lat");
+        const lonParam = url.searchParams.get("lon");
+        const limitParam = Number(url.searchParams.get("limit") || 8);
+        const lat = latParam !== null ? Number(latParam) : null;
+        const lon = lonParam !== null ? Number(lonParam) : null;
+        const results = searchGazetteer(q, lat, lon, limitParam);
+        return jsonResponse(
+          { ok: true, results },
+          200,
+          isHttps,
+          cors,
+          { "Cache-Control": "public, max-age=300" },
+        );
+      }
+
+      if (path === "/api/public/geocode/reverse" && isGetOrHead) {
+        const lat = Number(url.searchParams.get("lat"));
+        const lon = Number(url.searchParams.get("lon"));
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+          return jsonResponse({ ok: false, error: "invalid_coordinates" }, 400, isHttps, cors);
+        }
+        return jsonResponse(
+          reverseGeocode(lat, lon),
+          200,
+          isHttps,
+          cors,
+          { "Cache-Control": "public, max-age=300" },
+        );
       }
 
       // 3c. Authenticated Telemetry & Sync Status Endpoints (`contributor` | `admin`)
@@ -390,9 +485,10 @@ export function createHttpHandler(auth: AuthService) {
           const stats = getCaptureStats();
           const metrics = computeDatasetMetrics(captures);
           const activeModel = currentModelMetadata();
-          const [gpu, modelInspection] = await Promise.all([
+          const [gpu, modelInspection, tileStatus] = await Promise.all([
             queryGpuHardware(),
             inspectModelWithRust(activeModel?.path),
+            getTileEngineStatus(),
           ]);
           const activeId = getActiveJobId();
           const layers = listCoverageLayers();
@@ -420,7 +516,27 @@ export function createHttpHandler(auth: AuthService) {
               active_job_id: activeId,
               jobs: listJobs(20),
               layers,
+              tiles: {
+                ...tileStatus,
+                gazetteer: getGazetteerStats(),
+              },
               captures: captures.slice(0, 100),
+            },
+            200,
+            isHttps,
+            cors,
+          );
+        }
+
+        if (path === "/api/admin/tiles/status" && req.method === "GET") {
+          const tileStatus = await getTileEngineStatus();
+          return jsonResponse(
+            {
+              ok: true,
+              tiles: {
+                ...tileStatus,
+                gazetteer: getGazetteerStats(),
+              },
             },
             200,
             isHttps,
@@ -635,9 +751,44 @@ export function createHttpHandler(auth: AuthService) {
           }
         }
 
+        if (path === "/api/admin/layers/pmtiles" && req.method === "POST") {
+          try {
+            const name =
+              req.headers.get("x-skysolve-layer-name") ||
+              url.searchParams.get("name") ||
+              "Regional PMTiles pack";
+            const pmtilesBytes = new Uint8Array(await req.arrayBuffer());
+            const pack = await ingestRegionalPmtilesPack({
+              name,
+              pmtilesBytes,
+              uploadedBy: guard.principal.username,
+            });
+            logEvent("info", "admin_pmtiles_pack_ingested", {
+              actor: guard.principal.username,
+              id: pack.id,
+              bytes: pack.bytes,
+              max_zoom: pack.max_zoom,
+            });
+            return jsonResponse({ ok: true, pack }, 200, isHttps, cors);
+          } catch (e: any) {
+            return jsonResponse(
+              {
+                ok: false,
+                error: "invalid_pmtiles",
+                error_description: String(e?.message ?? e),
+              },
+              400,
+              isHttps,
+              cors,
+            );
+          }
+        }
+
         if (path.startsWith("/api/admin/layers/") && req.method === "DELETE") {
           const id = decodeURIComponent(path.slice("/api/admin/layers/".length));
-          const deleted = deleteCoverageLayer(id);
+          const deleted = id.startsWith("pmtiles_")
+            ? await deleteRegionalPmtilesPack(id)
+            : deleteCoverageLayer(id);
           if (!deleted) {
             return jsonResponse({ ok: false, error: "layer_not_found" }, 404, isHttps, cors);
           }
@@ -753,7 +904,17 @@ export function createHttpHandler(auth: AuthService) {
     if (!CONSUMER_STATIC_ASSETS.has(name)) {
       return new Response("Not found", { status: 404 });
     }
+    const mimeType = name.endsWith(".html")
+      ? "text/html; charset=utf-8"
+      : name.endsWith(".js")
+        ? "application/javascript; charset=utf-8"
+        : name.endsWith(".svg")
+          ? "image/svg+xml"
+          : name.endsWith(".webmanifest")
+            ? "application/manifest+json; charset=utf-8"
+            : "application/octet-stream";
     const headers: Record<string, string> = {
+      "Content-Type": mimeType,
       "Cache-Control": "no-cache",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",

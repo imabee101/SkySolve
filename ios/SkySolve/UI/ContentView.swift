@@ -24,24 +24,8 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
-            // Clean Consumer Floating Controls (Live View + Account / Stats for Nerds)
+            // Clean Consumer Top-Right Account & Stats for Nerds Menu (matches web search-bar spacing)
             HStack(spacing: 8) {
-                Button {
-                    showVisor = true
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "viewfinder")
-                            .font(.caption.weight(.bold))
-                        Text("Live View")
-                            .font(.caption.weight(.bold))
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.75), lineWidth: 1))
-                }
-                .foregroundStyle(.primary)
-
                 Menu {
                     if syncClient.oidc.isSignedIn {
                         if let user = syncClient.authenticatedUser {

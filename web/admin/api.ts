@@ -113,14 +113,18 @@ export async function downloadAdminModel(): Promise<void> {
 }
 
 export async function uploadAdminLayer(
-  kind: "osm" | "atlas",
+  kind: "osm" | "atlas" | "pmtiles",
   name: string,
   bytes: Uint8Array,
 ): Promise<Record<string, any>> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const endpoint =
-    kind === "osm" ? "/api/admin/layers/osm" : "/api/admin/layers/atlas";
+    kind === "osm"
+      ? "/api/admin/layers/osm"
+      : kind === "pmtiles"
+        ? "/api/admin/layers/pmtiles"
+        : "/api/admin/layers/atlas";
   const res = await adminFetch(endpoint, {
     method: "POST",
     headers: {
