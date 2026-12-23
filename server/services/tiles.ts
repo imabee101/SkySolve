@@ -98,7 +98,7 @@ export interface TileEngineStatus {
 /**
  * Deterministic minimal 1x1 PNG encoder (used for hermetic offline fallback DEM & empty sprite).
  */
-function encode1x1Png(r: number, g: number, b: number, a: number): Uint8Array {
+function encode1x1Png(r: number, g: number, b: number, a: number): Uint8Array<ArrayBuffer> {
   const crcTable = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
@@ -221,7 +221,7 @@ class LocalFileRangeSource implements Source {
 void NodeFileSource;
 
 interface L1Entry {
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   etag: string;
   contentType: string;
   isGzipped: boolean;
@@ -448,14 +448,15 @@ export async function getActiveTileManifest(forceRefresh = false): Promise<TileM
           for (const lr of localDoc.regions) {
             if (!seenIds.has(lr.id)) remoteRegions.push(lr);
           }
-          cachedManifest = {
+          const merged: TileManifestDoc = {
             ...defaultManifest(),
             ...parsed,
             regions: remoteRegions,
           };
+          cachedManifest = merged;
           mkdirSync(TILES_DIR, { recursive: true, mode: 0o700 });
-          atomicWriteJson(LOCAL_MANIFEST_FILE, cachedManifest);
-          return cachedManifest;
+          atomicWriteJson(LOCAL_MANIFEST_FILE, merged);
+          return merged;
         }
       }
     } catch {}
@@ -546,7 +547,7 @@ function tileIntersectsBbox(
   );
 }
 
-function ensureGzipped(rawOrGz: Uint8Array): Uint8Array {
+function ensureGzipped(rawOrGz: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
   if (rawOrGz.length >= 2 && rawOrGz[0] === 0x1f && rawOrGz[1] === 0x8b) {
     return rawOrGz;
   }
@@ -554,7 +555,7 @@ function ensureGzipped(rawOrGz: Uint8Array): Uint8Array {
 }
 
 function makeTileEntry(
-  bytes: Uint8Array,
+  bytes: Uint8Array<ArrayBuffer>,
   contentType: string,
   isGzipped: boolean,
 ): L1Entry {
@@ -831,7 +832,7 @@ export async function serveVectorTileHttp(
   if (isHttps) {
     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
   }
-  return new Response(bodyBytes as unknown as BodyInit, { status: 200, headers });
+  return new Response(bodyBytes, { status: 200, headers });
 }
 
 export async function serveTerrainTileHttp(
@@ -849,7 +850,7 @@ export async function serveTerrainTileHttp(
     resolveTerrainTileInternal(z, x, y),
   );
   if (!entry) {
-    return new Response(NEUTRAL_TERRARIUM_PNG as unknown as BodyInit, {
+    return new Response(NEUTRAL_TERRARIUM_PNG, {
       status: 200,
       headers: {
         "Content-Type": "image/png",
@@ -875,7 +876,7 @@ export async function serveTerrainTileHttp(
   if (isHttps) {
     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
   }
-  return new Response(entry.bytes as unknown as BodyInit, { status: 200, headers });
+  return new Response(entry.bytes, { status: 200, headers });
 }
 
 async function resolveStaticMapAsset(
@@ -988,7 +989,7 @@ export async function serveGlyphRangeHttp(
   if (isHttps) {
     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
   }
-  return new Response(entry.bytes as unknown as BodyInit, { status: 200, headers });
+  return new Response(entry.bytes, { status: 200, headers });
 }
 
 export async function serveSpriteAssetHttp(
@@ -1015,7 +1016,7 @@ export async function serveSpriteAssetHttp(
     const fallback = isJson
       ? new TextEncoder().encode("{}")
       : TRANSPARENT_1X1_PNG;
-    return new Response(fallback as unknown as BodyInit, {
+    return new Response(fallback, {
       status: 200,
       headers: {
         "Content-Type": ct,
@@ -1040,7 +1041,7 @@ export async function serveSpriteAssetHttp(
   if (isHttps) {
     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
   }
-  return new Response(entry.bytes as unknown as BodyInit, { status: 200, headers });
+  return new Response(entry.bytes, { status: 200, headers });
 }
 
 /**

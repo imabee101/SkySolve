@@ -1,3 +1,4 @@
+import type * as GeoJSON from "geojson";
 import * as maplibregl from "maplibre-gl";
 import type { GeoJSONSource } from "maplibre-gl";
 import {
