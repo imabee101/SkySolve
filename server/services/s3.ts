@@ -143,12 +143,14 @@ export function buildSignedS3Request(
   delete outHeaders.Host;
   outHeaders.Authorization = `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
 
-  const bodyInit: BodyInit | undefined =
+  const bodyInit: RequestInit["body"] =
     opts.body == null
       ? undefined
       : typeof opts.body === "string"
         ? opts.body
-        : (opts.body as unknown as BodyInit);
+        : opts.body.buffer instanceof ArrayBuffer
+          ? (opts.body as Uint8Array<ArrayBuffer>)
+          : new Uint8Array(opts.body);
 
   return {
     url: urlObj.toString(),
@@ -236,7 +238,7 @@ export async function s3GetObjectBytes(
   cfg = resolveS3Config(),
   range?: { offset: number; length: number },
   signal?: AbortSignal,
-): Promise<{ bytes: Uint8Array; etag: string; contentType: string } | null> {
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; etag: string; contentType: string } | null> {
   if (!cfg) return null;
   const headers: Record<string, string> = {};
   if (range) {

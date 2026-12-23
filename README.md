@@ -152,7 +152,7 @@ Between celestial sights, a 15-state Error-State EKF integrates 100 Hz strapdown
 
 ### Prerequisites
 - **Rust** `1.80+` with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
-- **Bun** `1.1+` for single-file WASM/PWA bundling and the HTTPS/Unix-socket OIDC server
+- **Bun** `1.5.0+` for single-file WASM/PWA bundling, strict TypeScript checking (`bun check`), and the HTTPS/Unix-socket OIDC server
 - **CUDA Toolkit** (`nvcc` + `libcuda.so.1` driver, optional — required only for GPU `train_pnt` execution)
 - **Xcode 15.4+** (`iOS 17.0+`, optional — for building [`ios/SkySolve.xcodeproj`](ios/SkySolve.xcodeproj))
 

@@ -1,4 +1,4 @@
-const version = "sky-5ibjriq5kaew";
+const version = "sky-d7tqrhq00c1l";
 const tileCacheName = "sky-tiles-v1";
 const MAX_CACHED_TILES = 1000;
 
